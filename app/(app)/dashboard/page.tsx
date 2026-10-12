@@ -2,9 +2,14 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { contexto } from "@/lib/contexto";
 import { hojeISO, somaDias } from "@/lib/tempo";
+import { periodo } from "@/lib/periodo";
 import { brl, pct, ETAPAS_WF } from "@/lib/formato";
+import CalendarioFinanceiro, { type DiaCalendario } from "./CalendarioFinanceiro";
 
-export default async function Dashboard() {
+const CATEGORIAS_CUSTO = new Set(["fabrica", "frete", "montagem", "comissao_loja", "comissao_rt", "imposto"]);
+
+export default async function Dashboard({ searchParams }: { searchParams: Promise<{ mes?: string }> }) {
+  const sp = await searchParams;
   const ctx = await contexto();
   const sb = ctx.supabase;
   const eid = ctx.empresa.id;
@@ -14,15 +19,29 @@ export default async function Dashboard() {
   const ini = hojeStr.slice(0, 8) + "01";
   const em30 = somaDias(hojeStr, 30);
   const doze = somaDias(hojeStr, -365);
+  const pCal = periodo(sp.mes);
 
-  const [{ data: doMes }, { data: abertos }, { data: receber }, { data: atrasados }, { data: porCampanha }, { data: campanhas }] = await Promise.all([
+  const [{ data: doMes }, { data: abertos }, { data: receber }, { data: atrasados }, { data: porCampanha }, { data: campanhas }, { data: lancCal }] = await Promise.all([
     sb.from("contratos").select("valor_total, vpl, lucro_previsto").eq("empresa_id", eid).gte("data_venda", ini),
     sb.from("contratos").select("etapa_workflow").eq("empresa_id", eid).eq("encerrado", false),
     sb.from("lancamentos").select("valor").is("excluido_em", null).eq("empresa_id", eid).eq("categoria", "recebimento").eq("realizado", false).gte("data", hojeStr).lte("data", em30),
     sb.from("marcos").select("id, contrato:contratos!inner(marco_atual, encerrado)").eq("empresa_id", eid).is("concluido_em", null).lt("previsto_em", hojeStr),
     sb.from("contratos").select("campanha_id, valor_total, lucro_previsto").eq("empresa_id", eid).gte("data_venda", doze),
     sb.from("campanhas").select("id, nome, investimento").eq("empresa_id", eid),
+    ctx.financeiro
+      ? sb.from("lancamentos").select("data, valor, categoria").is("excluido_em", null).eq("empresa_id", eid).gte("data", pCal.inicio).lt("data", pCal.fim)
+      : Promise.resolve({ data: null }),
   ]);
+
+  const porDia = new Map<string, DiaCalendario>();
+  (lancCal ?? []).forEach((l) => {
+    const d = porDia.get(l.data) ?? { dia: l.data, faturamento: 0, custos: 0, despesas: 0 };
+    const v = Number(l.valor);
+    if (v > 0) d.faturamento += v;
+    else if (CATEGORIAS_CUSTO.has(l.categoria)) d.custos += -v;
+    else d.despesas += -v;
+    porDia.set(l.data, d);
+  });
 
   const vendido = (doMes ?? []).reduce((s, c) => s + Number(c.valor_total), 0);
   const vpl = (doMes ?? []).reduce((s, c) => s + Number(c.vpl), 0);
@@ -60,6 +79,9 @@ export default async function Dashboard() {
           ))}
         </div>
       </div>
+      {ctx.financeiro && (
+        <CalendarioFinanceiro inicio={pCal.inicio} fim={pCal.fim} nomeMes={pCal.nome} anterior={pCal.anterior} proximo={pCal.proximo} dias={[...porDia.values()]} />
+      )}
       <div className="panel mt">
         <h2>Lucro por origem dos clientes (últimos 12 meses)</h2>
         <p className="note" style={{ margin: "-6px 0 12px" }}>A origem vem do cadastro do cliente e segue até o contrato. Cadastre o investimento de cada campanha para ver o retorno.</p>
