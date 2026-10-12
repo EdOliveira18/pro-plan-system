@@ -171,7 +171,7 @@ test("datas seguem Brasília: 23h30 de Brasília ainda é o mesmo dia, mesmo já
   assert.ok(m.de.endsWith("-01") && m.ate >= m.de);
 });
 
-import { lerValor } from "../lib/formato.ts";
+import { lerValor, pontuacaoDe } from "../lib/formato.ts";
 test("lerValor aceita o jeito que o vendedor digita", () => {
   assert.equal(lerValor("R$ 20.000,00"), 20000);
   assert.equal(lerValor("20.000"), 20000);
@@ -179,4 +179,14 @@ test("lerValor aceita o jeito que o vendedor digita", () => {
   assert.equal(lerValor("20000.50"), 20000.5);
   assert.equal(lerValor("1.234.567,89"), 1234567.89);
   assert.equal(lerValor(""), 0);
+});
+
+test("pontuacaoDe: custo × pontuação bate no centavo mesmo quando a divisão não é exata", () => {
+  // 25500.75 / 20000 cai exatamente em ,5 na 6ª casa — com 6 casas region o Math.round
+  // arredondava para cima e a volta (custo × pontuação) dava 25500.76, um centavo a mais.
+  const pts = pontuacaoDe(25500.75, 20000);
+  assert.equal(Math.round(20000 * pts * 100) / 100, 25500.75);
+  // custo "feio" (não múltiplo de 2 ou 5): a divisão nem é uma dízima finita.
+  const pts2 = pontuacaoDe(25500.75, 7000);
+  assert.equal(Math.round(7000 * pts2 * 100) / 100, 25500.75);
 });

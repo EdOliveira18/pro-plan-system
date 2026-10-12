@@ -2,7 +2,7 @@
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { calcularOlhinho, type Config, type Condicoes } from "@/lib/olhinho";
-import { brl, pct, dec, lerValor } from "@/lib/formato";
+import { brl, pct, dec, lerValor, pontuacaoDe } from "@/lib/formato";
 import { salvarCondicoes, salvarAmbiente, adicionarAmbiente, removerAmbiente, importarArquivoProjeto, aplicarValorVendido, fecharContrato } from "./actions";
 
 type Amb = { id: string; nome: string; descricao: string | null; prazo_dias: number | null; custo_fabrica: number; pontuacao: number; origem: string };
@@ -110,7 +110,7 @@ export default function Editor(p: {
   function mudarVenda(a: Amb, texto: string) {
     const v = lerValor(texto);
     if (!(v > 0) || !(a.custo_fabrica > 0)) return;
-    const pts = Math.round((v / a.custo_fabrica) * 1e6) / 1e6;
+    const pts = pontuacaoDe(v, a.custo_fabrica);
     mudarPts(a.id, pts);
     salvarAmbiente(p.orcamentoId, a.id, { pontuacao: pts });
   }
@@ -157,7 +157,7 @@ export default function Editor(p: {
             <label className="drop" style={{ cursor: "pointer" }}>
               <b style={{ color: "var(--fg)" }}>Importar orçamento ou projeto</b>
               <span className="note">PDF, foto ou print, planilha CSV, ou XML/TXT do Promob. Cada ambiente vira uma linha com custo e valor de venda; no XML do Promob as peças ficam salvas para o diff pós-medição.</span>
-              <span className="btn">{lendo || pend ? "Lendo arquivo…" : "Escolher arquivo"}</span>
+              <span className="btn">{lendo ? "Lendo arquivo…" : "Escolher arquivo"}</span>
               <input type="file" accept={ACEITOS} hidden disabled={lendo || pend} onChange={(e) => { importar(e.target.files?.[0]); e.target.value = ""; }} />
             </label>
           )}

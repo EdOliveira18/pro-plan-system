@@ -42,3 +42,10 @@ export function lerValor(v: unknown): number {
   const x = parseFloat(s);
   return isFinite(x) ? x : 0;
 }
+
+// pontuação = valor vendido / custo de fábrica. 10 casas (em vez de 6) porque com custos
+// de dezenas de milhares o arredondamento em 6 casas já perde o centavo na volta (custo × pontuação).
+export function pontuacaoDe(valorVenda: number, custoFabrica: number): number {
+  if (!(valorVenda > 0) || !(custoFabrica > 0)) return 0;
+  return Math.round((valorVenda / custoFabrica) * 1e10) / 1e10;
+}

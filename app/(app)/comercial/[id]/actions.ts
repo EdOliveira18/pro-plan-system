@@ -2,6 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { contexto, configuracaoEmpresa, type Contexto } from "@/lib/contexto";
 import { calcularOlhinho } from "@/lib/olhinho";
+import { pontuacaoDe } from "@/lib/formato";
 import { importarArquivoPromob, gravarAmbientesImportados } from "@/lib/importacao";
 import { extrairAmbientesIA } from "@/lib/importacao-ia";
 import { lerPromob } from "@/lib/promob";
@@ -44,7 +45,7 @@ export async function salvarAmbiente(orcId: string, ambId: string, campos: { pon
 
 export async function adicionarAmbiente(orcId: string, a: { nome: string; custo_fabrica: number; prazo_dias: number; valor_venda?: number }): Promise<Resp> {
   const ctx = await contexto();
-  const pontuacao = a.valor_venda && a.valor_venda > 0 && a.custo_fabrica > 0 ? Math.round((a.valor_venda / a.custo_fabrica) * 1e6) / 1e6 : 3;
+  const pontuacao = a.valor_venda && a.valor_venda > 0 && a.custo_fabrica > 0 ? pontuacaoDe(a.valor_venda, a.custo_fabrica) : 3;
   const { data, error } = await ctx.supabase.from("ambientes").insert({
     empresa_id: ctx.empresa.id, orcamento_id: orcId, nome: a.nome, custo_fabrica: a.custo_fabrica, prazo_dias: a.prazo_dias, pontuacao, origem: "manual",
   }).select("id").single();
@@ -90,7 +91,7 @@ export async function aplicarValorVendido(orcId: string, valor: number): Promise
   if (!(custo > 0)) return { ok: false, erro: "Informe o custo de fábrica dos ambientes antes do valor vendido." };
   const fator = 1 - Number(o?.desconto_pct ?? 0) / 100;
   if (!(fator > 0)) return { ok: false, erro: "Desconto inválido." };
-  const pontuacao = Math.round((valor / fator / custo) * 1e6) / 1e6;
+  const pontuacao = pontuacaoDe(valor / fator, custo);
   const { error } = await ctx.supabase.from("ambientes").update({ pontuacao }).eq("orcamento_id", orcId).eq("versao", 1).gt("custo_fabrica", 0);
   if (error) return { ok: false, erro: error.message };
   await recalcularSnapshot(ctx, orcId);
