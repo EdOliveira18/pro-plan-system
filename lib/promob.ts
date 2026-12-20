@@ -76,14 +76,21 @@ export function lerPromobXML(xml: string): AmbienteImportado[] {
   const arvore = parser.parse(xml);
   const nos: { nome: string; no: No }[] = [];
   acharAmbientes(arvore, nos);
-  // sem nó de ambiente: o arquivo inteiro é um ambiente só
-  if (!nos.length) nos.push({ nome: "Projeto importado", no: arvore });
+  // sem nó de ambiente reconhecido: o arquivo inteiro vira um ambiente só — avisa o usuário pra conferir,
+  // já que isso pode ser só uma tag diferente da esperada (o layout do Promob varia entre versões)
+  const semAmbienteReconhecido = !nos.length;
+  if (semAmbienteReconhecido) nos.push({ nome: "Projeto importado", no: arvore });
   return nos
     .map(({ nome, no }) => {
       const pecas: PecaImportada[] = [];
       coletarPecas(no, pecas);
       const custo = pecas.reduce((s, p) => s + p.quantidade * p.custo_unitario, 0);
-      return { nome, custo_fabrica: Math.round(custo * 100) / 100, pecas };
+      return {
+        nome,
+        descricao: semAmbienteReconhecido ? "Não foi possível separar os ambientes deste arquivo — confira os itens manualmente." : undefined,
+        custo_fabrica: Math.round(custo * 100) / 100,
+        pecas,
+      };
     })
     .filter((a) => a.custo_fabrica > 0);
 }

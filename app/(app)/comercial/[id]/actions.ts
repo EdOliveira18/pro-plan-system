@@ -9,6 +9,17 @@ import { lerPromob } from "@/lib/promob";
 
 type Resp = { ok: true; id?: string } | { ok: false; erro: string };
 
+// Depois de fechado/perdido/excluído o orçamento vira registro histórico: nenhuma edição pode mais mudar
+// os valores que já foram fechados com o cliente. A UI já desabilita os campos, mas como Server Actions são
+// endpoints HTTP de verdade, a trava precisa existir aqui também, não só no client.
+async function editavel(ctx: Contexto, orcId: string): Promise<string | null> {
+  const { data } = await ctx.supabase.from("orcamentos").select("status").eq("id", orcId).single();
+  if (data && !["rascunho", "apresentado"].includes(data.status)) {
+    return "Este orçamento já foi fechado e não pode mais ser alterado.";
+  }
+  return null;
+}
+
 async function recalcularSnapshot(ctx: Contexto, orcId: string) {
   const [{ data: o }, { data: ambs }, cfg] = await Promise.all([
     ctx.supabase.from("orcamentos").select("desconto_pct, forma_pagamento, parcelas, rt_pct").eq("id", orcId).single(),
@@ -27,8 +38,13 @@ async function recalcularSnapshot(ctx: Contexto, orcId: string) {
 
 export async function salvarCondicoes(orcId: string, c: { desconto_pct: number; forma_pagamento: string; parcelas: number; rt_pct: number }): Promise<Resp> {
   const ctx = await contexto();
+  const bloqueio = await editavel(ctx, orcId);
+  if (bloqueio) return { ok: false, erro: bloqueio };
+  // acima de 100% o fator de desconto/RT vira negativo e o VPL "inverte" (olhinho.ts) sem gerar erro nenhum
+  const desconto_pct = Math.max(0, Math.min(100, Number(c.desconto_pct) || 0));
+  const rt_pct = Math.max(0, Math.min(100, Number(c.rt_pct) || 0));
   const { error } = await ctx.supabase.from("orcamentos").update({
-    desconto_pct: c.desconto_pct, forma_pagamento: c.forma_pagamento, parcelas: Math.max(1, Math.min(24, c.parcelas)), rt_pct: c.rt_pct,
+    desconto_pct, forma_pagamento: c.forma_pagamento, parcelas: Math.max(1, Math.min(24, c.parcelas)), rt_pct,
   }).eq("id", orcId);
   if (error) return { ok: false, erro: error.message };
   await recalcularSnapshot(ctx, orcId);
@@ -37,6 +53,10 @@ export async function salvarCondicoes(orcId: string, c: { desconto_pct: number; 
 
 export async function salvarAmbiente(orcId: string, ambId: string, campos: { pontuacao?: number; nome?: string; custo_fabrica?: number; prazo_dias?: number; horas_estimadas?: number | null }): Promise<Resp> {
   const ctx = await contexto();
+  const bloqueio = await editavel(ctx, orcId);
+  if (bloqueio) return { ok: false, erro: bloqueio };
+  if (campos.custo_fabrica != null && campos.custo_fabrica < 0) return { ok: false, erro: "Custo de fábrica não pode ser negativo." };
+  if (campos.pontuacao != null && !(campos.pontuacao > 0)) return { ok: false, erro: "Pontuação precisa ser maior que zero." };
   const { error } = await ctx.supabase.from("ambientes").update(campos).eq("id", ambId);
   if (error) return { ok: false, erro: error.message };
   await recalcularSnapshot(ctx, orcId);
@@ -45,6 +65,9 @@ export async function salvarAmbiente(orcId: string, ambId: string, campos: { pon
 
 export async function adicionarAmbiente(orcId: string, a: { nome: string; custo_fabrica: number; prazo_dias: number; valor_venda?: number }): Promise<Resp> {
   const ctx = await contexto();
+  const bloqueio = await editavel(ctx, orcId);
+  if (bloqueio) return { ok: false, erro: bloqueio };
+  if (a.custo_fabrica < 0) return { ok: false, erro: "Custo de fábrica não pode ser negativo." };
   const pontuacao = a.valor_venda && a.valor_venda > 0 && a.custo_fabrica > 0 ? pontuacaoDe(a.valor_venda, a.custo_fabrica) : 3;
   const { data, error } = await ctx.supabase.from("ambientes").insert({
     empresa_id: ctx.empresa.id, orcamento_id: orcId, nome: a.nome, custo_fabrica: a.custo_fabrica, prazo_dias: a.prazo_dias, pontuacao, origem: "manual",
@@ -59,14 +82,23 @@ export async function adicionarAmbiente(orcId: string, a: { nome: string; custo_
 // vincula a todas as peças pendentes com a mesma descrição neste orçamento e soma o custo nos ambientes.
 export async function cadastrarMaterialPendente(orcId: string, descricao: string, valorUnitario: number, unidade: string): Promise<Resp> {
   const ctx = await contexto();
+  const bloqueio = await editavel(ctx, orcId);
+  if (bloqueio) return { ok: false, erro: bloqueio };
   if (!descricao.trim()) return { ok: false, erro: "Descrição inválida." };
   if (!(valorUnitario > 0)) return { ok: false, erro: "Informe um valor maior que zero." };
-  const codigo = String(Math.floor(10000000 + Math.random() * 89999999));
-  const { data: produto, error: errProd } = await ctx.supabase.from("produtos").insert({
-    empresa_id: ctx.empresa.id, codigo, nome: descricao.slice(0, 200), tipo: "Matéria-prima",
-    unid_compra: unidade, unid_producao: unidade, valor_compra: valorUnitario,
-  }).select("id").single();
-  if (errProd) return { ok: false, erro: errProd.message };
+  const nome = descricao.slice(0, 200);
+  // evita duplicar o produto se o usuário clicar duas vezes ou já tiver cadastrado esse mesmo material antes
+  const { data: existente } = await ctx.supabase.from("produtos").select("id").eq("empresa_id", ctx.empresa.id).eq("nome", nome).maybeSingle();
+  let produtoId = existente?.id as string | undefined;
+  if (!produtoId) {
+    const codigo = String(Math.floor(10000000 + Math.random() * 89999999));
+    const { data: produto, error: errProd } = await ctx.supabase.from("produtos").insert({
+      empresa_id: ctx.empresa.id, codigo, nome, tipo: "Matéria-prima",
+      unid_compra: unidade, unid_producao: unidade, valor_compra: valorUnitario,
+    }).select("id").single();
+    if (errProd) return { ok: false, erro: errProd.message };
+    produtoId = produto.id;
+  }
 
   const { data: ambs } = await ctx.supabase.from("ambientes").select("id, custo_fabrica").eq("orcamento_id", orcId).eq("versao", 1);
   const ambIds = (ambs ?? []).map((a) => a.id);
@@ -74,7 +106,7 @@ export async function cadastrarMaterialPendente(orcId: string, descricao: string
   const { data: pecas } = await ctx.supabase.from("pecas").select("id, ambiente_id, quantidade").in("ambiente_id", ambIds).is("produto_id", null).eq("descricao", descricao);
   if (!pecas?.length) return { ok: true };
 
-  const { error: errPecas } = await ctx.supabase.from("pecas").update({ produto_id: produto.id, custo_unitario: valorUnitario }).in("id", pecas.map((p) => p.id));
+  const { error: errPecas } = await ctx.supabase.from("pecas").update({ produto_id: produtoId, custo_unitario: valorUnitario }).in("id", pecas.map((p) => p.id));
   if (errPecas) return { ok: false, erro: errPecas.message };
 
   const custoAtual = new Map(ambs!.map((a) => [a.id, Number(a.custo_fabrica)]));
@@ -90,6 +122,8 @@ export async function cadastrarMaterialPendente(orcId: string, descricao: string
 
 export async function removerAmbiente(orcId: string, ambId: string): Promise<Resp> {
   const ctx = await contexto();
+  const bloqueio = await editavel(ctx, orcId);
+  if (bloqueio) return { ok: false, erro: bloqueio };
   const { error } = await ctx.supabase.from("ambientes").delete().eq("id", ambId);
   if (error) return { ok: false, erro: error.message };
   await recalcularSnapshot(ctx, orcId);
@@ -99,6 +133,8 @@ export async function removerAmbiente(orcId: string, ambId: string): Promise<Res
 
 export async function importarPromob(orcId: string, fd: FormData): Promise<Resp & { qtd?: number }> {
   const ctx = await contexto();
+  const bloqueio = await editavel(ctx, orcId);
+  if (bloqueio) return { ok: false, erro: bloqueio };
   const arquivo = fd.get("arquivo");
   if (!(arquivo instanceof File) || !arquivo.size) return { ok: false, erro: "Escolha um arquivo XML ou TXT do Promob." };
   try {
@@ -116,6 +152,8 @@ export async function importarPromob(orcId: string, fd: FormData): Promise<Resp 
 export async function aplicarValorVendido(orcId: string, valor: number): Promise<Resp> {
   if (!(valor > 0)) return { ok: false, erro: "Informe o valor vendido do projeto." };
   const ctx = await contexto();
+  const bloqueio = await editavel(ctx, orcId);
+  if (bloqueio) return { ok: false, erro: bloqueio };
   const [{ data: o }, { data: ambs }] = await Promise.all([
     ctx.supabase.from("orcamentos").select("desconto_pct").eq("id", orcId).single(),
     ctx.supabase.from("ambientes").select("id, custo_fabrica").eq("orcamento_id", orcId).eq("versao", 1),
@@ -136,6 +174,8 @@ export async function aplicarValorVendido(orcId: string, valor: number): Promise
 // do Promob não entender vão para a IA. "texto" e "imagem" chegam preparados pelo navegador.
 export async function importarArquivoProjeto(orcId: string, fd: FormData): Promise<Resp & { qtd?: number; aviso?: string }> {
   const ctx = await contexto();
+  const bloqueio = await editavel(ctx, orcId);
+  if (bloqueio) return { ok: false, erro: bloqueio };
   const arquivo = fd.get("arquivo");
   const texto = String(fd.get("texto") ?? "");
   const imagem = fd.get("imagem");

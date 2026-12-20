@@ -16,11 +16,16 @@ Para cada ambiente devolva:
 - valor_venda: preço de venda / valor ao cliente daquele ambiente, em reais (número). 0 se não houver.
 - prazo_dias: prazo de entrega em dias se houver, senão 0
 - descricao: até 120 caracteres resumindo o que tem no ambiente (opcional)
-- materiais: lista dos materiais/ferragens usados nesse ambiente, só preencha quando custo_fabrica for 0
-  (documento sem preço). Para cada material: descricao (ex.: "MDF Guararapes Freijó", "Puxador cava",
+- materiais: lista só do que a MARCENARIA fabrica ou fornece nesse ambiente, só preencha quando custo_fabrica
+  for 0 (documento sem preço). Para cada material: descricao (ex.: "MDF Guararapes Freijó", "Puxador cava",
   "Gaveta com corrediça"), quantidade estimada a partir das medidas do desenho (número; use a área em m²
-  pra painéis/chapas de MDF, e a contagem de unidades pra ferragens, gavetas, portas, cubas etc.), unidade
-  ("m2" ou "un"). Estimativa aproximada é aceitável — o custo real vem de outro cadastro, não invente preço.
+  pra painéis/chapas de MDF, e a contagem de unidades pra ferragens, gavetas, portas, dobradiças etc.),
+  unidade ("m2" ou "un"). Estimativa aproximada é aceitável — o custo real vem de outro cadastro, não invente
+  preço.
+  NÃO inclua eletrodomésticos (geladeira, fogão, cooktop, forno, lava-louças, lava e seca, micro-ondas,
+  cervejeira, coifa), louças e metais sanitários (cuba, torneira, válvula) nem qualquer item que o cliente
+  compra à parte — mesmo que apareçam desenhados ou especificados no projeto, eles estão ali só como
+  referência de espaço/recorte, não são material da marcenaria.
 Regras: não invente valores de custo/venda; não some o total geral como se fosse um ambiente; se o
 documento só tiver o valor total do projeto, devolva um único ambiente "Projeto completo" com esse total;
 valores em formato brasileiro (20.000,00) devem virar 20000.
@@ -60,6 +65,10 @@ export async function extrairAmbientesIA(e: Entrada): Promise<{ ambientes: Ambie
     let dados: any = {};
     try { dados = JSON.parse(json.choices?.[0]?.message?.content || "{}"); } catch { /* resposta inválida */ }
     const num = (v: unknown) => { const x = Number(v); return isFinite(x) && x > 0 ? Math.round(x * 100) / 100 : 0; };
+    // segunda trava, além do pedido no prompt: mesmo que a IA erre, barra eletrodoméstico/louça/metal que
+    // o cliente compra à parte — só aparecem no desenho como referência de espaço, não são material da marcenaria.
+    // \b em cada termo: sem isso "forno" também barrava "fornecedor"/"fornecido" (falso positivo)
+    const NAO_E_MATERIAL = /\b(geladeira|freezers?|adega|fog[ãa]o|cooktop|forno|lava-?lou[çc]a|lava\s*e\s*seca|lavadora|secadora|micro-?ondas|cervejeira|coifa|exaustor|cuba|torneira|v[áa]lvula)\b/i;
     const ambientes: AmbienteImportado[] = (Array.isArray(dados.ambientes) ? dados.ambientes : [])
       .filter((a: any) => a && String(a.nome || "").trim())
       .map((a: any) => ({
@@ -69,7 +78,7 @@ export async function extrairAmbientesIA(e: Entrada): Promise<{ ambientes: Ambie
         valor_venda: num(a.valor_venda) || undefined,
         prazo_dias: Math.round(num(a.prazo_dias)) || undefined,
         pecas: (Array.isArray(a.materiais) ? a.materiais : [])
-          .filter((m: any) => m && String(m.descricao || "").trim())
+          .filter((m: any) => m && String(m.descricao || "").trim() && !NAO_E_MATERIAL.test(String(m.descricao)))
           .map((m: any) => ({
             descricao: String(m.descricao).trim().slice(0, 200),
             quantidade: Math.max(0, Number(m.quantidade) || 0) || 1,
