@@ -17,6 +17,10 @@ export default async function Orcamento({ params }: { params: Promise<{ id: stri
   if (!o) notFound();
   const ambIds = (ambs ?? []).map((a) => a.id);
   const nomeDoAmbiente = new Map((ambs ?? []).map((a) => [a.id, a.nome]));
+  const { data: projetos3d } = ambIds.length
+    ? await ctx.supabase.from("projetos_3d").select("ambiente_id").in("ambiente_id", ambIds)
+    : { data: [] as { ambiente_id: string }[] };
+  const com3d = new Set((projetos3d ?? []).map((x) => x.ambiente_id));
   const { data: pecasPendentes } = ambIds.length
     ? await ctx.supabase.from("pecas").select("descricao, quantidade, ambiente_id").in("ambiente_id", ambIds).is("produto_id", null)
     : { data: [] as { descricao: string; quantidade: number; ambiente_id: string }[] };
@@ -44,7 +48,7 @@ export default async function Orcamento({ params }: { params: Promise<{ id: stri
         cfg={cfg}
         custoHora={custoHora}
         materiaisPendentes={materiaisPendentes}
-        inicialAmbientes={(ambs ?? []).map((a) => ({ ...a, custo_fabrica: Number(a.custo_fabrica), pontuacao: Number(a.pontuacao), horas_estimadas: a.horas_estimadas == null ? null : Number(a.horas_estimadas) }))}
+        inicialAmbientes={(ambs ?? []).map((a) => ({ ...a, custo_fabrica: Number(a.custo_fabrica), pontuacao: Number(a.pontuacao), horas_estimadas: a.horas_estimadas == null ? null : Number(a.horas_estimadas), tem3d: com3d.has(a.id) }))}
         inicialCond={{ desconto_pct: Number(o.desconto_pct), forma_pagamento: o.forma_pagamento, parcelas: o.parcelas, rt_pct: Number(o.rt_pct) }}
       />
     </>

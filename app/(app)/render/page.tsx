@@ -5,7 +5,7 @@ import Refazer from "./Refazer";
 
 const STATUS: Record<string, [string, string]> = { pendente: ["Na fila", "p-neu"], processando: ["Gerando…", "p-info"], concluido: ["Pronto", "p-good"], erro: ["Erro", "p-bad"] };
 
-export default async function Render({ searchParams }: { searchParams: Promise<{ contrato?: string }> }) {
+export default async function Render({ searchParams }: { searchParams: Promise<{ contrato?: string; origem?: string }> }) {
   const sp = await searchParams;
   const ctx = await contexto();
   const sb = ctx.supabase;
@@ -24,7 +24,7 @@ export default async function Render({ searchParams }: { searchParams: Promise<{
     <>
       <div className="head"><div><h1>Render Pro</h1><p className="sub">Planta de arquiteto ou vista do Promob em imagem 3D fotorrealista, salva no contrato</p></div>
         <span className={"pill " + ((usados ?? 0) >= limite ? "p-bad" : "p-neu")}>{usados ?? 0} de {limite} renders neste mês</span></div>
-      <NovoRender empresaId={ctx.empresa.id} contratoInicial={sp.contrato ?? ""} contratos={(contratos ?? []).map((c: any) => ({ id: c.id, rotulo: `#${c.codigo} · ${c.cliente?.nome ?? ""}` }))} />
+      <NovoRender origem3d={sp.origem === "3d"} empresaId={ctx.empresa.id} contratoInicial={sp.contrato ?? ""} contratos={(contratos ?? []).map((c: any) => ({ id: c.id, rotulo: `#${c.codigo} · ${c.cliente?.nome ?? ""}` }))} />
       <div className="galeria mt">
         {(renders ?? []).map((r: any) => (
           <div key={r.id} className="panel" style={{ padding: 12 }}>

@@ -1,7 +1,8 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabaseNavegador } from "@/lib/supabase/client";
+import { CHAVE_RENDER_3D } from "@/lib/modelagem3d";
 
 const LADO_MAX = 2048;
 
@@ -25,7 +26,7 @@ async function pdfParaPng(arquivo: File, pagina: number): Promise<{ blob: Blob; 
   return { blob, total: doc.numPages };
 }
 
-export default function NovoRender(p: { empresaId: string; contratos: { id: string; rotulo: string }[]; contratoInicial: string }) {
+export default function NovoRender(p: { empresaId: string; contratos: { id: string; rotulo: string }[]; contratoInicial: string; origem3d?: boolean }) {
   const router = useRouter();
   const [arquivo, setArquivo] = useState<File | null>(null);
   const [imagem, setImagem] = useState<Blob | null>(null);
@@ -59,6 +60,24 @@ export default function NovoRender(p: { empresaId: string; contratos: { id: stri
     }
     setEstado(null);
   }
+
+  // Vindo do editor 3D: a foto do projeto chega pronta (deixada no sessionStorage pelo botão "Gerar render")
+  const [de3d, setDe3d] = useState<string | null>(null);
+  useEffect(() => {
+    if (!p.origem3d) return;
+    const bruto = sessionStorage.getItem(CHAVE_RENDER_3D);
+    if (!bruto) return;
+    sessionStorage.removeItem(CHAVE_RENDER_3D);
+    try {
+      const { dataUrl, ambiente } = JSON.parse(bruto) as { dataUrl: string; ambiente?: string };
+      const prefixo = "data:image/png;base64,";
+      if (typeof dataUrl !== "string" || !dataUrl.startsWith(prefixo)) return;
+      const bytes = Uint8Array.from(atob(dataUrl.slice(prefixo.length)), (c) => c.charCodeAt(0));
+      setDe3d(String(ambiente ?? "").slice(0, 80));
+      preparar(new File([bytes], "projeto-3d.png", { type: "image/png" }));
+    } catch { /* foto inválida: segue como um render comum, com upload manual */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.origem3d]);
 
   async function gerar(form: HTMLFormElement) {
     if (!arquivo || !imagem) return setErro("Escolha a planta ou a imagem do projeto.");
@@ -107,12 +126,13 @@ export default function NovoRender(p: { empresaId: string; contratos: { id: stri
     <div className="panel">
       <h2>Novo render</h2>
       {erro && <div className="erro">{erro}</div>}
-      <form onSubmit={(e) => { e.preventDefault(); gerar(e.currentTarget); }} className="grid two">
+      {de3d != null && imagem && <div className="ok">Vista do projeto 3D{de3d ? ` de ${de3d}` : ""} carregada. Escolha o estilo e clique em Gerar render.</div>}
+      <form key={de3d == null ? "manual" : "3d"} onSubmit={(e) => { e.preventDefault(); gerar(e.currentTarget); }} className="grid two">
         <div className="grid" style={{ gap: 12, alignContent: "start" }}>
           <label>O que você está enviando?
-            <select name="tipo_origem" defaultValue="planta">
+            <select name="tipo_origem" defaultValue={de3d == null ? "planta" : "promob"}>
               <option value="planta">Planta baixa de arquiteto (vira 3D em perspectiva)</option>
-              <option value="promob">Vista 3D do Promob (vira foto realista)</option>
+              <option value="promob">Vista 3D do projeto ou do Promob (vira foto realista)</option>
             </select>
           </label>
           <label>Arquivo (PDF, JPG ou PNG)<input type="file" accept=".pdf,image/png,image/jpeg,image/webp" onChange={(e) => e.target.files?.[0] && preparar(e.target.files[0])} /></label>
@@ -121,7 +141,7 @@ export default function NovoRender(p: { empresaId: string; contratos: { id: stri
               {Array.from({ length: paginas }, (_, i) => <option key={i} value={i + 1}>Página {i + 1}</option>)}</select></label>
           )}
           <div className="form">
-            <label>Ambiente<input name="ambiente" placeholder="Ex.: Cozinha" /></label>
+            <label>Ambiente<input name="ambiente" defaultValue={de3d ?? ""} placeholder="Ex.: Cozinha" /></label>
             <label>Estilo<select name="estilo" defaultValue="contemporaneo">
               <option value="contemporaneo">Contemporâneo claro</option><option value="amadeirado">Amadeirado</option><option value="minimalista">Minimalista</option><option value="industrial">Industrial</option><option value="classico">Clássico</option></select></label>
           </div>

@@ -1,12 +1,13 @@
 "use client";
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { calcularOlhinho, type Config, type Condicoes } from "@/lib/olhinho";
 import { brl, pct, dec, lerValor, pontuacaoDe } from "@/lib/formato";
 import { UNIDADES } from "@/lib/cadastros";
 import { salvarCondicoes, salvarAmbiente, adicionarAmbiente, removerAmbiente, importarArquivoProjeto, aplicarValorVendido, fecharContrato, cadastrarMaterialPendente } from "./actions";
 
-type Amb = { id: string; nome: string; descricao: string | null; prazo_dias: number | null; custo_fabrica: number; pontuacao: number; origem: string; horas_estimadas: number | null };
+type Amb = { id: string; nome: string; descricao: string | null; prazo_dias: number | null; custo_fabrica: number; pontuacao: number; origem: string; horas_estimadas: number | null; tem3d: boolean };
 type MaterialPendente = { descricao: string; quantidade: number; ambientes: string[] };
 const LADO_MAX = 2048;
 const ACEITOS = ".xml,.txt,.csv,.tsv,.pdf,.png,.jpg,.jpeg,.webp,text/xml,text/plain,text/csv,application/pdf,image/*";
@@ -184,14 +185,15 @@ export default function Editor(p: {
               <thead><tr><th>Ambiente</th><th className="r">Prazo</th><th className="r">Horas (mão de obra)</th><th className="r">Custo fábrica</th><th className="r">Pontuação</th><th className="r">Valor de venda</th><th></th></tr></thead>
               <tbody>{ambs.map((a) => (
                 <tr key={a.id}>
-                  <td><b>{a.nome}</b> {a.origem === "promob" && <span className="pill p-info">Promob</span>}{a.origem === "ia" && <span className="pill p-info">IA</span>}<div className="note">{a.descricao}</div></td>
+                  <td><b>{a.nome}</b> {a.origem === "promob" && <span className="pill p-info">Promob</span>}{a.origem === "ia" && <span className="pill p-info">IA</span>}{a.tem3d && <span className="pill p-good">3D</span>}<div className="note">{a.descricao}</div>
+                    {(a.tem3d || !bloqueado) && <Link className="note" style={{ color: "var(--accent)", fontWeight: 600 }} href={`/comercial/${p.orcamentoId}/3d/${a.id}`}>{a.tem3d ? (bloqueado ? "Ver projeto 3D" : "Editar em 3D") : "Criar projeto 3D"}</Link>}</td>
                   <td className="r num">{a.prazo_dias ?? "n/a"} d</td>
                   <td className="r">{bloqueado ? <span className="num">{a.horas_estimadas ?? "—"}</span> : <>
                     <input key={`h${a.id}${a.horas_estimadas}`} className="num" inputMode="decimal" defaultValue={a.horas_estimadas ?? ""} placeholder="0" style={{ width: 70, textAlign: "right" }}
                       onBlur={(e) => mudarHoras(a, e.target.value)} aria-label={`Horas estimadas de ${a.nome}`} />
                     {p.custoHora > 0 && !!a.horas_estimadas && a.horas_estimadas > 0 && <div className="note">+ {brl(a.horas_estimadas * p.custoHora)} mão de obra</div>}
                   </>}</td>
-                  <td className="r">{bloqueado ? <span className="num">{brl(a.custo_fabrica)}</span> :
+                  <td className="r">{bloqueado ? <span className="num">{brl(a.custo_fabrica)}</span> : a.tem3d ? <><span className="num">{brl(a.custo_fabrica)}</span><div className="note">calculado pelo projeto 3D</div></> :
                     <input key={`c${a.id}${a.custo_fabrica}`} className="num" inputMode="decimal" defaultValue={dec(a.custo_fabrica)} style={{ width: 120, textAlign: "right", color: a.custo_fabrica > 0 ? undefined : "var(--bad)" }}
                       onBlur={(e) => mudarCusto(a, e.target.value)} aria-label={`Custo de fábrica de ${a.nome}`} />}</td>
                   <td className="r"><input className="pts num" type="number" step="0.05" min="1" value={Math.round(a.pontuacao * 1000) / 1000} disabled={bloqueado}

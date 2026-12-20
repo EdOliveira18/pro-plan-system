@@ -20,7 +20,7 @@ export function promptRender(tipo: "planta" | "promob", ambiente: string, estilo
     );
   }
   return (
-    `This image is a 3D view exported from Promob furniture design software. Turn it into a photorealistic interior photograph of the ${ambiente || "room"}, ` +
+    `This image is a 3D view exported from furniture design software (Promob or a similar parametric modeler). Turn it into a photorealistic interior photograph of the ${ambiente || "room"}, ` +
     `keeping exactly the same camera angle, room layout, furniture geometry, proportions, colors and finishes. Improve material realism, ` +
     `add natural lighting, reflections, soft shadows and subtle decoration. Never change the furniture design. Mood: ${est}. ` +
     `Do not draw text or watermarks.${extra}`

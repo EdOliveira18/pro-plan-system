@@ -1,40 +1,13 @@
 "use server";
 import { revalidatePath } from "next/cache";
-import { contexto, configuracaoEmpresa, type Contexto } from "@/lib/contexto";
-import { calcularOlhinho } from "@/lib/olhinho";
+import { contexto } from "@/lib/contexto";
+import { editavel, recalcularSnapshot } from "@/lib/orcamento";
 import { pontuacaoDe } from "@/lib/formato";
 import { importarArquivoPromob, gravarAmbientesImportados } from "@/lib/importacao";
 import { extrairAmbientesIA } from "@/lib/importacao-ia";
 import { lerPromob } from "@/lib/promob";
 
 type Resp = { ok: true; id?: string } | { ok: false; erro: string };
-
-// Depois de fechado/perdido/excluído o orçamento vira registro histórico: nenhuma edição pode mais mudar
-// os valores que já foram fechados com o cliente. A UI já desabilita os campos, mas como Server Actions são
-// endpoints HTTP de verdade, a trava precisa existir aqui também, não só no client.
-async function editavel(ctx: Contexto, orcId: string): Promise<string | null> {
-  const { data } = await ctx.supabase.from("orcamentos").select("status").eq("id", orcId).single();
-  if (data && !["rascunho", "apresentado"].includes(data.status)) {
-    return "Este orçamento já foi fechado e não pode mais ser alterado.";
-  }
-  return null;
-}
-
-async function recalcularSnapshot(ctx: Contexto, orcId: string) {
-  const [{ data: o }, { data: ambs }, cfg] = await Promise.all([
-    ctx.supabase.from("orcamentos").select("desconto_pct, forma_pagamento, parcelas, rt_pct").eq("id", orcId).single(),
-    ctx.supabase.from("ambientes").select("custo_fabrica, pontuacao").eq("orcamento_id", orcId).eq("versao", 1),
-    configuracaoEmpresa(ctx),
-  ]);
-  if (!o) return null;
-  const r = calcularOlhinho(
-    (ambs ?? []).map((a) => ({ custo_fabrica: Number(a.custo_fabrica), pontuacao: Number(a.pontuacao) })),
-    { desconto_pct: Number(o.desconto_pct), forma_pagamento: o.forma_pagamento, parcelas: o.parcelas, rt_pct: Number(o.rt_pct) },
-    cfg,
-  );
-  await ctx.supabase.from("orcamentos").update({ calculo: r }).eq("id", orcId);
-  return r;
-}
 
 export async function salvarCondicoes(orcId: string, c: { desconto_pct: number; forma_pagamento: string; parcelas: number; rt_pct: number }): Promise<Resp> {
   const ctx = await contexto();
@@ -56,6 +29,10 @@ export async function salvarAmbiente(orcId: string, ambId: string, campos: { pon
   const bloqueio = await editavel(ctx, orcId);
   if (bloqueio) return { ok: false, erro: bloqueio };
   if (campos.custo_fabrica != null && campos.custo_fabrica < 0) return { ok: false, erro: "Custo de fábrica não pode ser negativo." };
+  if (campos.custo_fabrica != null) {
+    const { data: p3d } = await ctx.supabase.from("projetos_3d").select("id").eq("ambiente_id", ambId).maybeSingle();
+    if (p3d) return { ok: false, erro: "Este ambiente tem projeto 3D: o custo de fábrica é calculado por ele." };
+  }
   if (campos.pontuacao != null && !(campos.pontuacao > 0)) return { ok: false, erro: "Pontuação precisa ser maior que zero." };
   const { error } = await ctx.supabase.from("ambientes").update(campos).eq("id", ambId);
   if (error) return { ok: false, erro: error.message };

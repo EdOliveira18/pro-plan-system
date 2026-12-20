@@ -5,6 +5,8 @@ import { calcularOlhinho, type Config } from "../lib/olhinho.ts";
 import { lerPromob } from "../lib/promob.ts";
 import { custoHoraDe } from "../lib/formato.ts";
 import { casarMaterial } from "../lib/materiais-calculo.ts";
+import { gerarPecas, normalizarCena, validarModulo, type Modulo, type Cena, type ProdutoRef } from "../lib/modelagem3d.ts";
+import { caixasDe, alturaGaveta } from "../lib/cena3d.ts";
 
 const cfg: Config = {
   pontuacao_minima: 2.6, frete_pct: 15, comissao_loja_pct: 3, montagem_pct: 6, impostos_pct: 4.44, outros_pct: 1.1, boleto_pct: 1.2,
@@ -208,4 +210,71 @@ test("casarMaterial: acha o produto com mais palavras em comum; sem palavra em c
   assert.deepEqual(casarMaterial("MDF Guararapes Freijó", catalogo), { produto_id: "1", custo_unitario: 180 });
   assert.deepEqual(casarMaterial("Puxador cava dourado", catalogo), { produto_id: "3", custo_unitario: 12 });
   assert.equal(casarMaterial("Dobradiça de amortecimento", catalogo), null);
+});
+
+const MAT = "11111111-1111-1111-1111-111111111111", MAT2 = "22222222-2222-2222-2222-222222222222";
+const PUX = "33333333-3333-3333-3333-333333333333", DOB = "44444444-4444-4444-4444-444444444444", COR = "55555555-5555-5555-5555-555555555555";
+const catalogo3d = new Map<string, ProdutoRef>([
+  [MAT, { id: MAT, nome: "MDF Branco", custo_unitario: 100 }], [MAT2, { id: MAT2, nome: "MDF Freijó", custo_unitario: 200 }],
+  [PUX, { id: PUX, nome: "Puxador", custo_unitario: 10 }], [DOB, { id: DOB, nome: "Dobradiça", custo_unitario: 5 }], [COR, { id: COR, nome: "Corrediça", custo_unitario: 30 }],
+]);
+const modulo3d = (m: Partial<Modulo>): Modulo => ({ id: "a", nome: "Armário", x_mm: 0, elevacao_mm: 0, largura_mm: 800, altura_mm: 2200, profundidade_mm: 550, prateleiras: 0, gavetas: 0, portas: 2, material_id: null, ...m });
+const cena3d = (modulos: Modulo[], padroes = {}): Cena => ({ padroes: { material_id: MAT, puxador_id: PUX, dobradica_id: DOB, corredica_id: COR, ...padroes }, modulos });
+
+test("3D: custo do armário sai da área real dos painéis + contagem de ferragens", () => {
+  const r = gerarPecas(cena3d([modulo3d({})]), catalogo3d);
+  // laterais 2×2200×550 = 2,42 · base/tampo 2×764×550 = 0,84 · fundo 764×2164 = 1,653 · portas 2×396×2196 = 1,739
+  assert.equal(r.areaM2, 6.652);
+  // 665,20 de MDF + 2 puxadores (20) + 10 dobradiças (porta de 2,2 m leva 5 cada = 50)
+  assert.equal(r.custo, 735.2);
+  assert.deepEqual(r.faltando, []);
+  // a soma das linhas que vão pro banco bate com o custo do ambiente
+  assert.equal(Math.round(r.pecas.reduce((s, p) => s + p.quantidade * p.custo_unitario, 0) * 100) / 100, r.custo);
+});
+
+test("3D: gaveteiro conta corrediças e puxadores; sem ferragem escolhida avisa e não cobra", () => {
+  const gaveteiro = modulo3d({ largura_mm: 600, altura_mm: 800, profundidade_mm: 500, gavetas: 4, portas: 0 });
+  assert.equal(alturaGaveta(gaveteiro), 200);
+  const r = gerarPecas(cena3d([gaveteiro]), catalogo3d);
+  const linha = (inicio: string) => r.pecas.find((p) => p.descricao.startsWith(inicio));
+  assert.equal(linha("Corrediça")?.quantidade, 4);
+  assert.equal(linha("Puxador")?.quantidade, 4);
+  assert.equal(linha("Dobradiça"), undefined);
+  const sem = gerarPecas(cena3d([gaveteiro], { corredica_id: null }), catalogo3d);
+  assert.deepEqual(sem.faltando, ["corrediça"]);
+  assert.equal(sem.custo, Math.round((r.custo - 120) * 100) / 100);
+});
+
+test("3D: material do módulo vale mais que o padrão do projeto; trocar o padrão muda todos os outros", () => {
+  const dois = [modulo3d({ id: "a" }), modulo3d({ id: "b", x_mm: 800, material_id: MAT2 })];
+  const base = gerarPecas(cena3d([dois[0]]), catalogo3d).custo;        // 735,20, sendo 665,20 de MDF a R$ 100
+  assert.equal(gerarPecas(cena3d(dois), catalogo3d).custo, Math.round((base * 2 + 665.2) * 100) / 100); // o 2º paga o dobro no MDF
+  assert.equal(gerarPecas(cena3d(dois, { material_id: MAT2 }), catalogo3d).custo, Math.round((base * 2 + 665.2 * 2) * 100) / 100);
+});
+
+test("3D: validação barra montagem impossível", () => {
+  assert.equal(validarModulo(modulo3d({})).length, 0);
+  assert.match(validarModulo(modulo3d({ altura_mm: 400, gavetas: 8, portas: 0 }))[0], /gavetas/);
+  assert.match(validarModulo(modulo3d({ largura_mm: 1600, portas: 1 }))[0], /porta/);
+  assert.match(validarModulo(modulo3d({ altura_mm: 600, prateleiras: 10 }))[0], /prateleira/);
+});
+
+test("3D: normalizarCena prende números nos limites e descarta ids inválidos", () => {
+  const c = normalizarCena({ padroes: { material_id: "'; drop table", puxador_id: PUX }, modulos: [{ largura_mm: -5, altura_mm: "abc", gavetas: 99, portas: 2.7, material_id: 12 }, null, "x"] });
+  assert.equal(c.padroes.material_id, null);
+  assert.equal(c.padroes.puxador_id, PUX);
+  assert.equal(c.modulos.length, 1);
+  assert.deepEqual([c.modulos[0].largura_mm, c.modulos[0].altura_mm, c.modulos[0].gavetas, c.modulos[0].portas, c.modulos[0].material_id], [150, 150, 8, 3, null]);
+  assert.equal(normalizarCena({ modulos: Array.from({ length: 100 }, () => ({})) }).modulos.length, 40);
+  assert.deepEqual(normalizarCena(null), { padroes: { material_id: null, puxador_id: null, dobradica_id: null, corredica_id: null }, modulos: [] });
+});
+
+test("3D: nenhuma peça da caixa sai fora das medidas do módulo", () => {
+  const m = modulo3d({ prateleiras: 4, gavetas: 3 });
+  for (const c of caixasDe(m, true)) {
+    assert.ok(c.x - c.lx / 2 >= -0.01 && c.x + c.lx / 2 <= m.largura_mm + 0.01, `${c.papel} fora na largura`);
+    assert.ok(c.y - c.ly / 2 >= -0.01 && c.y + c.ly / 2 <= m.altura_mm + 0.01, `${c.papel} fora na altura`);
+    assert.ok(c.z - c.lz / 2 >= -0.01, `${c.papel} atravessa o fundo`);
+    assert.ok(c.lx > 0 && c.ly > 0 && c.lz > 0, `${c.papel} com medida zerada`);
+  }
 });
