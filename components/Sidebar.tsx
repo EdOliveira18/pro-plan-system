@@ -70,7 +70,7 @@ const MENU: { grupo: string; itens: Item[] }[] = [
       ["/financeiro/comissoes", "Comissões"], ["/financeiro/contas", "Contas financeiras"], ["/financeiro/excluidos", "Excluídos"]] },
     { href: "/notas", nome: "Notas fiscais", icone: "nf" },
     { href: "/equipe", nome: "Equipe", icone: "cli" },
-    { href: "/configuracoes", nome: "Configurações", icone: "cfg", filhos: [["/empresa", "Dados da empresa e fiscal"], ["/configuracoes/orcamentos", "Orçamentos"], ["/cadastros/plano-contas", "Plano de contas"], ["/financeiro/contas", "Contas financeiras"], ["/configuracoes/integracoes", "Integrações"]], base: ["/empresa", "/cadastros/plano-contas"] },
+    { href: "/configuracoes", nome: "Configurações", icone: "cfg", filhos: [["/empresa", "Dados da empresa e fiscal"], ["/configuracoes/orcamentos", "Orçamentos"], ["/configuracoes/precificacao", "Precificação (custo-hora)"], ["/cadastros/plano-contas", "Plano de contas"], ["/financeiro/contas", "Contas financeiras"], ["/configuracoes/integracoes", "Integrações"]], base: ["/empresa", "/cadastros/plano-contas"] },
   ]},
 ];
 

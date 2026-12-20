@@ -4,16 +4,27 @@ import type { AmbienteImportado } from "./promob";
 // Lê qualquer orçamento/projeto (PDF, foto, print, CSV, planilha colada) e devolve os ambientes.
 // O texto do PDF é extraído no navegador; páginas escaneadas e fotos chegam como imagem.
 
-const INSTRUCAO = `Você recebe o orçamento ou projeto de uma loja de móveis planejados (relatório do Promob, PDF de fábrica, planilha, print ou foto).
-Extraia cada AMBIENTE (cozinha, dormitório casal, banheiro social, lavanderia, home theater, closet etc.).
+const INSTRUCAO = `Você recebe o orçamento ou projeto de uma loja de móveis planejados: pode ser um orçamento já pronto
+(com custo e valor de venda) ou um caderno técnico/detalhamento de marcenaria só com desenhos, medidas e
+especificação de material (sem nenhum preço) — nesse segundo caso você não tem como saber o custo, então
+em vez disso identifique os materiais usados, pra alguém cruzar depois com os preços já cadastrados.
+Extraia cada AMBIENTE (cozinha, dormitório, banheiro, lavanderia, closet, home theater etc. — num caderno
+técnico, cada módulo de marcenaria detalhado é um ambiente).
 Para cada ambiente devolva:
 - nome: nome do ambiente
-- custo_fabrica: custo de fábrica / custo do pedido / valor de compra da fábrica, em reais (número). 0 se o documento não trouxer custo.
-- valor_venda: preço de venda / valor ao cliente / valor vendido daquele ambiente, em reais (número). 0 se não houver.
+- custo_fabrica: custo de fábrica / custo do pedido, em reais (número). 0 se o documento não trouxer custo.
+- valor_venda: preço de venda / valor ao cliente daquele ambiente, em reais (número). 0 se não houver.
 - prazo_dias: prazo de entrega em dias se houver, senão 0
 - descricao: até 120 caracteres resumindo o que tem no ambiente (opcional)
-Regras: não invente valores; não some o total geral como se fosse um ambiente; se o documento só tiver o valor total do projeto, devolva um único ambiente "Projeto completo" com esse total; valores em formato brasileiro (20.000,00) devem virar 20000.
-Responda só com JSON no formato {"ambientes":[{"nome":"","custo_fabrica":0,"valor_venda":0,"prazo_dias":0,"descricao":""}],"valor_total_vendido":0}`;
+- materiais: lista dos materiais/ferragens usados nesse ambiente, só preencha quando custo_fabrica for 0
+  (documento sem preço). Para cada material: descricao (ex.: "MDF Guararapes Freijó", "Puxador cava",
+  "Gaveta com corrediça"), quantidade estimada a partir das medidas do desenho (número; use a área em m²
+  pra painéis/chapas de MDF, e a contagem de unidades pra ferragens, gavetas, portas, cubas etc.), unidade
+  ("m2" ou "un"). Estimativa aproximada é aceitável — o custo real vem de outro cadastro, não invente preço.
+Regras: não invente valores de custo/venda; não some o total geral como se fosse um ambiente; se o
+documento só tiver o valor total do projeto, devolva um único ambiente "Projeto completo" com esse total;
+valores em formato brasileiro (20.000,00) devem virar 20000.
+Responda só com JSON no formato {"ambientes":[{"nome":"","custo_fabrica":0,"valor_venda":0,"prazo_dias":0,"descricao":"","materiais":[{"descricao":"","quantidade":0,"unidade":"un"}]}],"valor_total_vendido":0}`;
 
 type Entrada = { texto?: string; imagem?: { base64: string; mime: string } };
 
@@ -57,7 +68,13 @@ export async function extrairAmbientesIA(e: Entrada): Promise<{ ambientes: Ambie
         custo_fabrica: num(a.custo_fabrica),
         valor_venda: num(a.valor_venda) || undefined,
         prazo_dias: Math.round(num(a.prazo_dias)) || undefined,
-        pecas: [],
+        pecas: (Array.isArray(a.materiais) ? a.materiais : [])
+          .filter((m: any) => m && String(m.descricao || "").trim())
+          .map((m: any) => ({
+            descricao: String(m.descricao).trim().slice(0, 200),
+            quantidade: Math.max(0, Number(m.quantidade) || 0) || 1,
+            custo_unitario: 0,
+          })),
       }));
     return { ambientes, valorTotal: num(dados.valor_total_vendido) };
   }

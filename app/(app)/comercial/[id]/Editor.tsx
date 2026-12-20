@@ -3,9 +3,11 @@ import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { calcularOlhinho, type Config, type Condicoes } from "@/lib/olhinho";
 import { brl, pct, dec, lerValor, pontuacaoDe } from "@/lib/formato";
-import { salvarCondicoes, salvarAmbiente, adicionarAmbiente, removerAmbiente, importarArquivoProjeto, aplicarValorVendido, fecharContrato } from "./actions";
+import { UNIDADES } from "@/lib/cadastros";
+import { salvarCondicoes, salvarAmbiente, adicionarAmbiente, removerAmbiente, importarArquivoProjeto, aplicarValorVendido, fecharContrato, cadastrarMaterialPendente } from "./actions";
 
-type Amb = { id: string; nome: string; descricao: string | null; prazo_dias: number | null; custo_fabrica: number; pontuacao: number; origem: string };
+type Amb = { id: string; nome: string; descricao: string | null; prazo_dias: number | null; custo_fabrica: number; pontuacao: number; origem: string; horas_estimadas: number | null };
+type MaterialPendente = { descricao: string; quantidade: number; ambientes: string[] };
 const LADO_MAX = 2048;
 const ACEITOS = ".xml,.txt,.csv,.tsv,.pdf,.png,.jpg,.jpeg,.webp,text/xml,text/plain,text/csv,application/pdf,image/*";
 
@@ -47,7 +49,7 @@ const CORES: Record<string, string> = { fabrica: "var(--gold)", frete: "var(--ac
 
 export default function Editor(p: {
   orcamentoId: string; fechado: boolean; gestor: boolean; enderecoPadrao: string; nomeParceiro: string | null;
-  cfg: Config; inicialAmbientes: Amb[]; inicialCond: Condicoes;
+  cfg: Config; custoHora: number; materiaisPendentes: MaterialPendente[]; inicialAmbientes: Amb[]; inicialCond: Condicoes;
 }) {
   const router = useRouter();
   const [ambs, setAmbs] = useState<Amb[]>(p.inicialAmbientes);
@@ -120,6 +122,13 @@ export default function Editor(p: {
     setAmbs((l) => l.map((x) => (x.id === a.id ? { ...x, custo_fabrica: c } : x)));
     salvarAmbiente(p.orcamentoId, a.id, { custo_fabrica: c });
   }
+  function mudarHoras(a: Amb, texto: string) {
+    const h = texto.trim() === "" ? null : Number(texto.replace(",", "."));
+    if (h !== null && !(h >= 0)) return;
+    if (h === a.horas_estimadas) return;
+    setAmbs((l) => l.map((x) => (x.id === a.id ? { ...x, horas_estimadas: h } : x)));
+    salvarAmbiente(p.orcamentoId, a.id, { horas_estimadas: h });
+  }
   async function addManual(form: HTMLFormElement) {
     const fd = new FormData(form);
     const nome = String(fd.get("nome") ?? "").trim(), custo = lerValor(fd.get("custo")), venda = lerValor(fd.get("venda"));
@@ -129,6 +138,15 @@ export default function Editor(p: {
       const res = await adicionarAmbiente(p.orcamentoId, { nome, custo_fabrica: custo, prazo_dias: Number(fd.get("prazo")) || 45, valor_venda: venda || undefined });
       aviso(res);
       if (res.ok) { form.reset(); router.refresh(); }
+    });
+  }
+  function cadastrarMaterial(descricao: string, valorTexto: string, unidade: string) {
+    const v = lerValor(valorTexto);
+    if (!(v > 0)) return setMsg({ t: "erro", m: "Informe o preço do material." });
+    start(async () => {
+      const res = await cadastrarMaterialPendente(p.orcamentoId, descricao, v, unidade);
+      aviso(res, res.ok ? `"${descricao}" cadastrado e aplicado ao orçamento.` : undefined);
+      if (res.ok) router.refresh();
     });
   }
   function fechar(liberar: boolean) {
@@ -163,11 +181,16 @@ export default function Editor(p: {
           )}
           {ambs.length > 0 && (
             <div className="scroll mt"><table>
-              <thead><tr><th>Ambiente</th><th className="r">Prazo</th><th className="r">Custo fábrica</th><th className="r">Pontuação</th><th className="r">Valor de venda</th><th></th></tr></thead>
+              <thead><tr><th>Ambiente</th><th className="r">Prazo</th><th className="r">Horas (mão de obra)</th><th className="r">Custo fábrica</th><th className="r">Pontuação</th><th className="r">Valor de venda</th><th></th></tr></thead>
               <tbody>{ambs.map((a) => (
                 <tr key={a.id}>
                   <td><b>{a.nome}</b> {a.origem === "promob" && <span className="pill p-info">Promob</span>}{a.origem === "ia" && <span className="pill p-info">IA</span>}<div className="note">{a.descricao}</div></td>
                   <td className="r num">{a.prazo_dias ?? "n/a"} d</td>
+                  <td className="r">{bloqueado ? <span className="num">{a.horas_estimadas ?? "—"}</span> : <>
+                    <input key={`h${a.id}${a.horas_estimadas}`} className="num" inputMode="decimal" defaultValue={a.horas_estimadas ?? ""} placeholder="0" style={{ width: 70, textAlign: "right" }}
+                      onBlur={(e) => mudarHoras(a, e.target.value)} aria-label={`Horas estimadas de ${a.nome}`} />
+                    {p.custoHora > 0 && !!a.horas_estimadas && a.horas_estimadas > 0 && <div className="note">+ {brl(a.horas_estimadas * p.custoHora)} mão de obra</div>}
+                  </>}</td>
                   <td className="r">{bloqueado ? <span className="num">{brl(a.custo_fabrica)}</span> :
                     <input key={`c${a.id}${a.custo_fabrica}`} className="num" inputMode="decimal" defaultValue={dec(a.custo_fabrica)} style={{ width: 120, textAlign: "right", color: a.custo_fabrica > 0 ? undefined : "var(--bad)" }}
                       onBlur={(e) => mudarCusto(a, e.target.value)} aria-label={`Custo de fábrica de ${a.nome}`} />}</td>
@@ -205,6 +228,31 @@ export default function Editor(p: {
             </div>
           )}
         </div>
+
+        {!bloqueado && p.materiaisPendentes.length > 0 && (
+          <div className="panel">
+            <h2>Materiais sem cadastro</h2>
+            <p className="note">A IA identificou estes materiais mas não achou o preço no seu catálogo. Cadastre aqui pra aplicar na hora — da próxima vez ela já reconhece.</p>
+            <div className="scroll mt"><table>
+              <thead><tr><th>Material</th><th>Ambientes</th><th className="r">Qtd. total</th><th>Unidade</th><th className="r">Preço</th><th></th></tr></thead>
+              <tbody>{p.materiaisPendentes.map((m) => {
+                const refs = { valor: null as HTMLInputElement | null, unidade: null as HTMLSelectElement | null };
+                const enviar = () => cadastrarMaterial(m.descricao, refs.valor?.value ?? "", refs.unidade?.value ?? "M2");
+                return (
+                  <tr key={m.descricao}>
+                    <td>{m.descricao}</td>
+                    <td className="note">{m.ambientes.join(", ")}</td>
+                    <td className="r num">{dec(m.quantidade)}</td>
+                    <td><select defaultValue="M2" ref={(el) => { refs.unidade = el; }}>{UNIDADES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td>
+                    <td className="r"><input inputMode="decimal" placeholder="0,00" style={{ width: 90, textAlign: "right" }}
+                      ref={(el) => { refs.valor = el; }} onKeyDown={(e) => { if (e.key === "Enter") enviar(); }} /></td>
+                    <td><button className="btn sm" disabled={pend} onClick={enviar}>Cadastrar</button></td>
+                  </tr>
+                );
+              })}</tbody>
+            </table></div>
+          </div>
+        )}
 
         <div className="panel">
           <h2>Condições de pagamento</h2>

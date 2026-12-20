@@ -35,7 +35,7 @@ export async function salvarCondicoes(orcId: string, c: { desconto_pct: number; 
   return { ok: true };
 }
 
-export async function salvarAmbiente(orcId: string, ambId: string, campos: { pontuacao?: number; nome?: string; custo_fabrica?: number; prazo_dias?: number }): Promise<Resp> {
+export async function salvarAmbiente(orcId: string, ambId: string, campos: { pontuacao?: number; nome?: string; custo_fabrica?: number; prazo_dias?: number; horas_estimadas?: number | null }): Promise<Resp> {
   const ctx = await contexto();
   const { error } = await ctx.supabase.from("ambientes").update(campos).eq("id", ambId);
   if (error) return { ok: false, erro: error.message };
@@ -53,6 +53,39 @@ export async function adicionarAmbiente(orcId: string, a: { nome: string; custo_
   await recalcularSnapshot(ctx, orcId);
   revalidatePath(`/comercial/${orcId}`);
   return { ok: true, id: data.id };
+}
+
+// Cadastra na hora um material que a IA identificou mas não achou no catálogo: cria o produto,
+// vincula a todas as peças pendentes com a mesma descrição neste orçamento e soma o custo nos ambientes.
+export async function cadastrarMaterialPendente(orcId: string, descricao: string, valorUnitario: number, unidade: string): Promise<Resp> {
+  const ctx = await contexto();
+  if (!descricao.trim()) return { ok: false, erro: "Descrição inválida." };
+  if (!(valorUnitario > 0)) return { ok: false, erro: "Informe um valor maior que zero." };
+  const codigo = String(Math.floor(10000000 + Math.random() * 89999999));
+  const { data: produto, error: errProd } = await ctx.supabase.from("produtos").insert({
+    empresa_id: ctx.empresa.id, codigo, nome: descricao.slice(0, 200), tipo: "Matéria-prima",
+    unid_compra: unidade, unid_producao: unidade, valor_compra: valorUnitario,
+  }).select("id").single();
+  if (errProd) return { ok: false, erro: errProd.message };
+
+  const { data: ambs } = await ctx.supabase.from("ambientes").select("id, custo_fabrica").eq("orcamento_id", orcId).eq("versao", 1);
+  const ambIds = (ambs ?? []).map((a) => a.id);
+  if (!ambIds.length) return { ok: true };
+  const { data: pecas } = await ctx.supabase.from("pecas").select("id, ambiente_id, quantidade").in("ambiente_id", ambIds).is("produto_id", null).eq("descricao", descricao);
+  if (!pecas?.length) return { ok: true };
+
+  const { error: errPecas } = await ctx.supabase.from("pecas").update({ produto_id: produto.id, custo_unitario: valorUnitario }).in("id", pecas.map((p) => p.id));
+  if (errPecas) return { ok: false, erro: errPecas.message };
+
+  const custoAtual = new Map(ambs!.map((a) => [a.id, Number(a.custo_fabrica)]));
+  const deltaPorAmbiente = new Map<string, number>();
+  for (const p of pecas) deltaPorAmbiente.set(p.ambiente_id, (deltaPorAmbiente.get(p.ambiente_id) ?? 0) + Number(p.quantidade) * valorUnitario);
+  for (const [ambId, delta] of deltaPorAmbiente) {
+    await ctx.supabase.from("ambientes").update({ custo_fabrica: (custoAtual.get(ambId) ?? 0) + delta }).eq("id", ambId);
+  }
+  await recalcularSnapshot(ctx, orcId);
+  revalidatePath(`/comercial/${orcId}`);
+  return { ok: true };
 }
 
 export async function removerAmbiente(orcId: string, ambId: string): Promise<Resp> {
@@ -104,10 +137,13 @@ export async function aplicarValorVendido(orcId: string, valor: number): Promise
 export async function importarArquivoProjeto(orcId: string, fd: FormData): Promise<Resp & { qtd?: number; aviso?: string }> {
   const ctx = await contexto();
   const arquivo = fd.get("arquivo");
-  if (!(arquivo instanceof File) || !arquivo.size) return { ok: false, erro: "Escolha um arquivo." };
-  const nome = arquivo.name.toLowerCase();
   const texto = String(fd.get("texto") ?? "");
   const imagem = fd.get("imagem");
+  // acima de ~3,5MB o navegador manda "arquivo" vazio (só pra guardar o nome) e já veio com texto/imagem extraídos
+  if (!(arquivo instanceof File) || (!arquivo.size && !texto && !(imagem instanceof Blob && imagem.size))) {
+    return { ok: false, erro: "Escolha um arquivo." };
+  }
+  const nome = arquivo.name.toLowerCase();
   try {
     let lidos: Awaited<ReturnType<typeof extrairAmbientesIA>>["ambientes"] = [];
     let valorTotal = 0;

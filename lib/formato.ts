@@ -49,3 +49,10 @@ export function pontuacaoDe(valorVenda: number, custoFabrica: number): number {
   if (!(valorVenda > 0) || !(custoFabrica > 0)) return 0;
   return Math.round((valorVenda / custoFabrica) * 1e10) / 1e10;
 }
+
+// Custo-hora = soma dos custos fixos mensais (aluguel, salários, internet etc.) dividido pela
+// capacidade produtiva mensal (em horas). Sem capacidade cadastrada, não dá pra ratear — fica 0.
+export function custoHoraDe(custosFixosMensal: number, horasProdutivasMes: number): number {
+  if (!(custosFixosMensal > 0) || !(horasProdutivasMes > 0)) return 0;
+  return Math.round((custosFixosMensal / horasProdutivasMes) * 100) / 100;
+}

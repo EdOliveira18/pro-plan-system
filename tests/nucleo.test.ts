@@ -3,6 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { calcularOlhinho, type Config } from "../lib/olhinho.ts";
 import { lerPromob } from "../lib/promob.ts";
+import { custoHoraDe } from "../lib/formato.ts";
+import { casarMaterial } from "../lib/materiais-calculo.ts";
 
 const cfg: Config = {
   pontuacao_minima: 2.6, frete_pct: 15, comissao_loja_pct: 3, montagem_pct: 6, impostos_pct: 4.44, outros_pct: 1.1, boleto_pct: 1.2,
@@ -189,4 +191,21 @@ test("pontuacaoDe: custo × pontuação bate no centavo mesmo quando a divisão 
   // custo "feio" (não múltiplo de 2 ou 5): a divisão nem é uma dízima finita.
   const pts2 = pontuacaoDe(25500.75, 7000);
   assert.equal(Math.round(7000 * pts2 * 100) / 100, 25500.75);
+});
+
+test("custoHoraDe: custos fixos ÷ capacidade produtiva; sem capacidade cadastrada fica 0", () => {
+  assert.equal(custoHoraDe(10560, 528), 20);
+  assert.equal(custoHoraDe(10560, 0), 0);
+  assert.equal(custoHoraDe(0, 528), 0);
+});
+
+test("casarMaterial: acha o produto com mais palavras em comum; sem palavra em comum fica sem custo", () => {
+  const catalogo = [
+    { id: "1", busca: ["mdf", "guararapes", "freijo"], custo_unitario: 180 },
+    { id: "2", busca: ["mdf", "guararapes", "areia"], custo_unitario: 165 },
+    { id: "3", busca: ["puxador", "cava"], custo_unitario: 12 },
+  ];
+  assert.deepEqual(casarMaterial("MDF Guararapes Freijó", catalogo), { produto_id: "1", custo_unitario: 180 });
+  assert.deepEqual(casarMaterial("Puxador cava dourado", catalogo), { produto_id: "3", custo_unitario: 12 });
+  assert.equal(casarMaterial("Dobradiça de amortecimento", catalogo), null);
 });

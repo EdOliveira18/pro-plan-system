@@ -1,6 +1,8 @@
 import "server-only";
 import type { Contexto } from "./contexto";
 import { lerPromob, type AmbienteImportado } from "./promob";
+import { pontuacaoDe } from "./formato";
+import { carregarCatalogo, casarMaterial } from "./materiais";
 
 // Guarda o arquivo original e cria ambientes + peças (versão informada)
 export async function gravarAmbientesImportados(
@@ -15,20 +17,33 @@ export async function gravarAmbientesImportados(
       nome: arquivo.name, storage_path: caminho, mime: arquivo.type, tamanho: arquivo.size, created_by: ctx.userId,
     });
   }
+  // quando o arquivo não traz custo pronto (ex.: caderno técnico de marcenaria), a IA só identifica os
+  // materiais — aqui a gente cruza cada um com o preço que a loja já cadastrou em Produtos
+  const catalogo = origem === "ia" ? await carregarCatalogo(ctx) : [];
   const { count } = await ctx.supabase.from("ambientes").select("*", { count: "exact", head: true }).eq("orcamento_id", orcId).eq("versao", versao);
   for (const [i, a] of lidos.entries()) {
-    const custo = a.custo_fabrica;
+    const pecasComCusto = a.pecas.map((p) => {
+      if (p.custo_unitario > 0) return { ...p, produto_id: undefined as string | undefined };
+      const achado = casarMaterial(p.descricao, catalogo);
+      return achado ? { ...p, custo_unitario: achado.custo_unitario, produto_id: achado.produto_id } : { ...p, produto_id: undefined as string | undefined };
+    });
+    const custoMateriais = pecasComCusto.reduce((s, p) => s + p.quantidade * p.custo_unitario, 0);
+    const custo = a.custo_fabrica > 0 ? a.custo_fabrica : custoMateriais;
     // se o arquivo trouxe o valor vendido, a pontuação já nasce coerente com ele
-    const pontuacao = a.valor_venda && custo > 0 ? Math.round((a.valor_venda / custo) * 1e6) / 1e6 : 3;
+    const pontuacao = a.valor_venda && custo > 0 ? pontuacaoDe(a.valor_venda, custo) : 3;
+    const semCustoCadastrado = pecasComCusto.filter((p) => p.custo_unitario === 0).length;
     const { data: amb, error } = await ctx.supabase.from("ambientes").insert({
       empresa_id: ctx.empresa.id, orcamento_id: orcId, versao, nome: a.nome,
-      descricao: a.descricao ?? (a.pecas.length ? `${a.pecas.length} itens importados` : null),
+      descricao: a.descricao ?? (a.pecas.length
+        ? `${a.pecas.length} materiais identificados${semCustoCadastrado ? ` (${semCustoCadastrado} sem custo cadastrado)` : ""}`
+        : null),
       custo_fabrica: custo, pontuacao, prazo_dias: a.prazo_dias ?? null, origem, ordem: (count ?? 0) + i,
     }).select("id").single();
     if (error) throw new Error(error.message);
-    if (a.pecas.length) {
-      await ctx.supabase.from("pecas").insert(a.pecas.map((p) => ({
-        empresa_id: ctx.empresa.id, ambiente_id: amb.id, codigo: p.codigo ?? null, descricao: p.descricao, quantidade: p.quantidade, custo_unitario: p.custo_unitario,
+    if (pecasComCusto.length) {
+      await ctx.supabase.from("pecas").insert(pecasComCusto.map((p) => ({
+        empresa_id: ctx.empresa.id, ambiente_id: amb.id, codigo: p.codigo ?? null, descricao: p.descricao,
+        quantidade: p.quantidade, custo_unitario: p.custo_unitario, produto_id: p.produto_id ?? null,
       })));
     }
   }
