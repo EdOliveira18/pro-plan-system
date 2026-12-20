@@ -2,6 +2,7 @@
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { supabaseNavegador } from "@/lib/supabase/client";
 import { calcularOlhinho, type Config, type Condicoes } from "@/lib/olhinho";
 import { brl, pct, dec, lerValor, pontuacaoDe } from "@/lib/formato";
 import { UNIDADES } from "@/lib/cadastros";
@@ -49,7 +50,7 @@ async function lerPdf(f: File): Promise<{ texto: string; imagem?: Blob }> {
 const CORES: Record<string, string> = { fabrica: "var(--gold)", frete: "var(--accent)", comissao_loja: "var(--warn)", montagem: "var(--good)", impostos: "var(--bad)", outros: "var(--muted)" };
 
 export default function Editor(p: {
-  orcamentoId: string; fechado: boolean; gestor: boolean; enderecoPadrao: string; nomeParceiro: string | null;
+  orcamentoId: string; empresaId: string; fechado: boolean; gestor: boolean; enderecoPadrao: string; nomeParceiro: string | null;
   cfg: Config; custoHora: number; materiaisPendentes: MaterialPendente[]; inicialAmbientes: Amb[]; inicialCond: Condicoes;
 }) {
   const router = useRouter();
@@ -95,6 +96,16 @@ export default function Editor(p: {
     }
     start(async () => {
       const res = await importarArquivoProjeto(p.orcamentoId, fd);
+      // o original grande não coube no envio: guarda direto no storage, para a IA do editor 3D poder ler os desenhos
+      if (res.ok && (fd.get("arquivo") as File).size === 0 && f.size <= 50_000_000) {
+        try {
+          const sb = supabaseNavegador();
+          const { data: { user } } = await sb.auth.getUser();
+          const caminho = `${p.empresaId}/orcamentos/${p.orcamentoId}/ia/v1-${Date.now()}-${f.name.replace(/[^\w.\-]/g, "_")}`;
+          const up = await sb.storage.from("arquivos").upload(caminho, f, { contentType: f.type || "application/octet-stream" });
+          if (!up.error) await sb.from("arquivos").insert({ empresa_id: p.empresaId, orcamento_id: p.orcamentoId, tipo: "planta", nome: f.name, storage_path: caminho, mime: f.type, tamanho: f.size, created_by: user?.id });
+        } catch { /* a importação já deu certo; guardar o original é um extra */ }
+      }
       setLendo(false);
       setMsg(res.ok ? { t: "ok", m: `${res.qtd} ambiente(s) importados de ${f.name}.${res.aviso ? " " + res.aviso : ""}` } : { t: "erro", m: res.erro });
       router.refresh();

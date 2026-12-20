@@ -5,8 +5,9 @@ import { calcularOlhinho, type Config } from "../lib/olhinho.ts";
 import { lerPromob } from "../lib/promob.ts";
 import { custoHoraDe } from "../lib/formato.ts";
 import { casarMaterial } from "../lib/materiais-calculo.ts";
-import { gerarPecas, normalizarCena, validarModulo, type Modulo, type Cena, type ProdutoRef } from "../lib/modelagem3d.ts";
-import { caixasDe, alturaGaveta } from "../lib/cena3d.ts";
+import { gerarPecas, normalizarCena, validarModulo, validarCena, novoModulo, sugerirTipo, TIPOS_MODULO, type Modulo, type Cena, type ProdutoRef } from "../lib/modelagem3d.ts";
+import { caixasDe, alturaGaveta, corHex } from "../lib/cena3d.ts";
+import { cenaDaIA, paginaDoAmbiente, paginasDoAmbiente, localizarPaginas, paginasDaResposta, jsonDaResposta } from "../lib/cena-ia.ts";
 
 const cfg: Config = {
   pontuacao_minima: 2.6, frete_pct: 15, comissao_loja_pct: 3, montagem_pct: 6, impostos_pct: 4.44, outros_pct: 1.1, boleto_pct: 1.2,
@@ -218,8 +219,8 @@ const catalogo3d = new Map<string, ProdutoRef>([
   [MAT, { id: MAT, nome: "MDF Branco", custo_unitario: 100 }], [MAT2, { id: MAT2, nome: "MDF Freijó", custo_unitario: 200 }],
   [PUX, { id: PUX, nome: "Puxador", custo_unitario: 10 }], [DOB, { id: DOB, nome: "Dobradiça", custo_unitario: 5 }], [COR, { id: COR, nome: "Corrediça", custo_unitario: 30 }],
 ]);
-const modulo3d = (m: Partial<Modulo>): Modulo => ({ id: "a", nome: "Armário", x_mm: 0, elevacao_mm: 0, largura_mm: 800, altura_mm: 2200, profundidade_mm: 550, prateleiras: 0, gavetas: 0, portas: 2, material_id: null, ...m });
-const cena3d = (modulos: Modulo[], padroes = {}): Cena => ({ padroes: { material_id: MAT, puxador_id: PUX, dobradica_id: DOB, corredica_id: COR, ...padroes }, modulos });
+const modulo3d = (m: Partial<Modulo>): Modulo => ({ id: "a", nome: "Armário", x_mm: 0, elevacao_mm: 0, largura_mm: 800, altura_mm: 2200, profundidade_mm: 550, prateleiras: 0, gavetas: 0, portas: 2, material_id: null, cor: null, ...m });
+const cena3d = (modulos: Modulo[], padroes = {}): Cena => ({ padroes: { material_id: MAT, puxador_id: PUX, dobradica_id: DOB, corredica_id: COR, cor: null, cor_puxador: null, ...padroes }, modulos });
 
 test("3D: custo do armário sai da área real dos painéis + contagem de ferragens", () => {
   const r = gerarPecas(cena3d([modulo3d({})]), catalogo3d);
@@ -266,7 +267,7 @@ test("3D: normalizarCena prende números nos limites e descarta ids inválidos",
   assert.equal(c.modulos.length, 1);
   assert.deepEqual([c.modulos[0].largura_mm, c.modulos[0].altura_mm, c.modulos[0].gavetas, c.modulos[0].portas, c.modulos[0].material_id], [150, 150, 8, 3, null]);
   assert.equal(normalizarCena({ modulos: Array.from({ length: 100 }, () => ({})) }).modulos.length, 40);
-  assert.deepEqual(normalizarCena(null), { padroes: { material_id: null, puxador_id: null, dobradica_id: null, corredica_id: null }, modulos: [] });
+  assert.deepEqual(normalizarCena(null), { padroes: { material_id: null, puxador_id: null, dobradica_id: null, corredica_id: null, cor: null, cor_puxador: null }, modulos: [] });
 });
 
 test("3D: nenhuma peça da caixa sai fora das medidas do módulo", () => {
@@ -277,4 +278,118 @@ test("3D: nenhuma peça da caixa sai fora das medidas do módulo", () => {
     assert.ok(c.z - c.lz / 2 >= -0.01, `${c.papel} atravessa o fundo`);
     assert.ok(c.lx > 0 && c.ly > 0 && c.lz > 0, `${c.papel} com medida zerada`);
   }
+});
+
+test("3D: cor é só visual: aceita paleta ou hexadecimal, descarta o resto e não muda o custo", () => {
+  const c = normalizarCena({ padroes: { cor: "Freijó", cor_puxador: "#C0FFEE" }, modulos: [{ cor: "grafite" }, { cor: "red; drop" }, { cor: 7 }] });
+  assert.deepEqual([c.padroes.cor, c.padroes.cor_puxador, c.modulos[0].cor, c.modulos[1].cor, c.modulos[2].cor], ["freijó", "#c0ffee", "grafite", null, null]);
+  assert.equal(corHex("Grafite"), "#4A4D52");
+  assert.equal(corHex("#123abc"), "#123abc");
+  assert.equal(corHex("cor que não existe"), "#D9D2C3");
+  const semCor = gerarPecas(cena3d([modulo3d({})]), catalogo3d).custo;
+  assert.equal(gerarPecas(cena3d([modulo3d({ cor: "preto" })], { cor: "nogueira" }), catalogo3d).custo, semCor);
+});
+
+test("3D: o modelo inicial segue o ambiente (cozinha não começa com guarda-roupa) e todo modelo é fabricável", () => {
+  assert.equal(sugerirTipo("Cozinha - Bancada"), "balcao");
+  assert.equal(sugerirTipo("Cozinha - Ilha"), "balcao");
+  assert.equal(sugerirTipo("Área Gourmet"), "balcao");
+  assert.equal(sugerirTipo("WC Suíte Máster"), "balcao");
+  assert.equal(sugerirTipo("Cozinha - Aéreo"), "aereo");
+  assert.equal(sugerirTipo("Dormitório 01 - Armário"), "guarda_roupa");
+  assert.equal(sugerirTipo("Closet"), "guarda_roupa");
+  assert.equal(sugerirTipo("Escritório - Armário"), "guarda_roupa");
+  assert.equal(sugerirTipo("Brinquedoteca"), "nicho");
+  assert.equal(sugerirTipo("Oratório"), null);
+  for (const t of TIPOS_MODULO) {
+    const m = novoModulo("x", [], t);
+    assert.deepEqual(validarModulo(m), [], `modelo ${t} inválido`);
+    assert.deepEqual(normalizarCena({ modulos: [m] }).modulos[0], m, `modelo ${t} fora dos limites`);
+  }
+  const base = novoModulo("a", [], "balcao");
+  const aereo = novoModulo("b", [base], "aereo");
+  assert.deepEqual([aereo.x_mm, aereo.elevacao_mm, aereo.nome], [0, 1500, "Aéreo 2"]); // sobre o balcão, não ao lado
+  assert.equal(novoModulo("c", [base, aereo], "torre").x_mm, 800);                        // no chão, depois do balcão
+});
+
+test("IA 3D: a resposta da IA vira uma cena válida, mesmo com montagem impossível ou campos faltando", () => {
+  const { cena, observacoes } = cenaDaIA({
+    cor_predominante: "Branco", observacoes: "Profundidade do aéreo estimada.",
+    modulos: [
+      { nome: "Balcão pia", tipo: "balcao", x_mm: 0, largura_mm: 1200, altura_mm: 870, profundidade_mm: 560, portas: 1, gavetas: 0, prateleiras: 1, cor: "branco" },
+      { nome: "Gaveteiro", tipo: "gaveteiro", x_mm: 1200, largura_mm: 600, altura_mm: 870, profundidade_mm: 560, portas: 0, gavetas: 12, prateleiras: 0, cor: "freijó" },
+      { tipo: "aereo", largura_mm: 1800, altura_mm: 700, portas: 3, cor: "roxo" },
+      "lixo", null,
+    ],
+  });
+  assert.equal(observacoes, "Profundidade do aéreo estimada.");
+  assert.equal(cena.modulos.length, 3);
+  assert.equal(cena.padroes.cor, "branco");
+  assert.deepEqual(validarCena(cena), []);                       // nada que impeça salvar
+  assert.equal(cena.modulos[0].portas, 2);                        // 1 porta de 1,20 m não existe: vira 2
+  assert.equal(cena.modulos[0].cor, null);                        // igual à do projeto: herda
+  assert.ok(cena.modulos[1].gavetas >= 1 && cena.modulos[1].gavetas <= 8);
+  assert.equal(cena.modulos[1].cor, "freijó");
+  assert.deepEqual([cena.modulos[2].elevacao_mm, cena.modulos[2].profundidade_mm, cena.modulos[2].cor, cena.modulos[2].nome], [1500, 350, null, "Aéreo 3"]); // faltou: usa o padrão do tipo
+  assert.deepEqual(cenaDaIA("resposta quebrada").cena.modulos, []);
+  // sem posição nenhuma, enfileira da esquerda para a direita
+  const fila = cenaDaIA({ modulos: [{ tipo: "balcao", largura_mm: 800 }, { tipo: "balcao", largura_mm: 600 }, { tipo: "torre", largura_mm: 600 }] }).cena.modulos;
+  assert.deepEqual(fila.map((m) => m.x_mm), [0, 800, 1400]);
+});
+
+test("IA 3D: acha a página do ambiente pelo nome, ignorando acento e caixa", () => {
+  const paginas = ["CAPA DETALHAMENTO DE MOVELARIA", "PLANTA BAIXA COZINHA LAVANDERIA", "COZINHA - ILHA vista frontal 1200", "Cozinha — bancada\nVISTA FRONTAL 3200 870 bancada", "SUÍTE MÁSTER: CABECEIRA"];
+  assert.equal(paginaDoAmbiente(paginas, "Cozinha - Bancada"), 4);
+  assert.equal(paginaDoAmbiente(paginas, "Cozinha - Ilha"), 3);
+  assert.equal(paginaDoAmbiente(paginas, "Suíte Máster: Cabeceira"), 5);
+  assert.equal(paginaDoAmbiente(paginas, "Oratório"), 0);
+  assert.equal(paginaDoAmbiente([], "Cozinha"), 0);
+  // "01"/"02" aparecem em toda prancha como número de vista: vale o nome em sequência, e o ambiente pode ter várias páginas
+  const dorm = ["MOVELARIA | DORMITÓRIO 01 - ARMÁRIO vista 01 vista 02 vista 03", "MOVELARIA | DORMITÓRIO 02 - ARMÁRIO vista 01", "MOVELARIA | DORMITÓRIO 02 - ARMÁRIO vista 01 vista 02"];
+  assert.deepEqual(paginasDoAmbiente(dorm, "Dormitório 02 - Armário"), [2, 3]);
+  assert.deepEqual(paginasDoAmbiente(dorm, "Dormitório 01 - Armário"), [1]);
+});
+
+test("IA 3D: aproveita o JSON mesmo quando a resposta vem embrulhada em texto", () => {
+  assert.deepEqual(jsonDaResposta('{"modulos":[]}'), { modulos: [] });
+  assert.deepEqual(jsonDaResposta('Aqui está:\n```json\n{"modulos":[{"nome":"A"}]}\n```'), { modulos: [{ nome: "A" }] });
+  assert.deepEqual(jsonDaResposta("não consegui"), {});
+  assert.deepEqual(jsonDaResposta(undefined), {});
+});
+
+test("3D: peça solta (painel, tampo, pé) é uma chapa só, cobrada pela maior face, e pode ficar afastada da parede", () => {
+  const cena = normalizarCena({ padroes: { material_id: "11111111-1111-1111-1111-111111111111" }, modulos: [
+    { id: "t", nome: "Tampo da mesa", forma: "peca", largura_mm: 1400, altura_mm: 30, profundidade_mm: 600, elevacao_mm: 720, portas: 3, gavetas: 2, prateleiras: 5 },
+    { id: "p", nome: "Pé", forma: "peca", largura_mm: 30, altura_mm: 720, profundidade_mm: 600, z_mm: 100 },
+    { id: "c", nome: "Caixa", largura_mm: 10, altura_mm: 10, profundidade_mm: 10 },
+  ] });
+  const [tampo, pe, caixa] = cena.modulos;
+  assert.deepEqual([tampo.forma, tampo.altura_mm, tampo.portas, tampo.gavetas, tampo.prateleiras], ["peca", 30, 0, 0, 0]); // fina, sem portas
+  assert.equal(pe.z_mm, 100);
+  assert.deepEqual([caixa.forma, caixa.largura_mm, caixa.z_mm], [undefined, 150, undefined]);                              // caixa continua com o mínimo de armário
+  assert.equal(caixasDe(tampo).length, 1);
+  assert.deepEqual(validarCena(cena), []);
+  const mat = new Map([["11111111-1111-1111-1111-111111111111", { id: "11111111-1111-1111-1111-111111111111", nome: "MDF", custo_unitario: 100 }]]);
+  const so = gerarPecas({ ...cena, modulos: [tampo, pe] }, mat);
+  assert.equal(so.areaM2, 1.272);              // 1,4×0,6 + 0,72×0,6
+  assert.equal(so.custo, 127.2);
+  assert.equal(so.pecas.length, 2);            // sem ferragens
+});
+
+test("IA 3D: mesa e painel vêm como peças soltas; página pela IA só aceita número válido", () => {
+  const { cena } = cenaDaIA({ modulos: [
+    { nome: "Tampo", tipo: "painel", x_mm: 0, elevacao_mm: 720, z_mm: 0, largura_mm: 1400, altura_mm: 30, profundidade_mm: 600, portas: 2 },
+    { nome: "Pé frontal", tipo: "painel", x_mm: 0, elevacao_mm: 0, z_mm: 570, largura_mm: 30, altura_mm: 720, profundidade_mm: 30 },
+    { nome: "Gaveteiro", tipo: "gaveteiro", x_mm: 900, largura_mm: 450, altura_mm: 720, profundidade_mm: 550, gavetas: 3 },
+  ] });
+  assert.deepEqual(cena.modulos.map((m) => m.forma), ["peca", "peca", undefined]);
+  assert.deepEqual([cena.modulos[0].portas, cena.modulos[1].z_mm, cena.modulos[1].x_mm, cena.modulos[2].gavetas], [0, 570, 0, 3]);
+  assert.deepEqual(validarCena(cena), []);
+  assert.deepEqual(paginasDaResposta({ paginas: [12, "11", 0, 99, 12, 5, 6] }, 29), [12, 11, 5]);
+  assert.deepEqual(paginasDaResposta("nada", 29), []);
+  // nome escrito de outro jeito no arquivo: não há certeza, então a tela pergunta à IA
+  const paginas = ["MOVELARIA | LAVANDERIA vista frontal", "MOVELARIA | COZINHA"];
+  assert.deepEqual(localizarPaginas(paginas, "Lavanderia"), { paginas: [1], certeza: true });
+  assert.deepEqual(localizarPaginas(paginas, "Área de serviço"), { paginas: [], certeza: false });
+  assert.equal(localizarPaginas(paginas, "Lavanderia do fundo").certeza, false);
 });

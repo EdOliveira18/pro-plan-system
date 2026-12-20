@@ -2,7 +2,8 @@
 import { revalidatePath } from "next/cache";
 import { contexto } from "@/lib/contexto";
 import { editavel, recalcularSnapshot } from "@/lib/orcamento";
-import { gerarPecas, materialDe, normalizarCena, validarCena, type ProdutoRef } from "@/lib/modelagem3d";
+import { gerarPecas, materialDe, normalizarCena, validarCena, type Cena, type ProdutoRef } from "@/lib/modelagem3d";
+import { montarCenaComIA, localizarPaginasComIA } from "@/lib/cena-ia-servidor";
 
 type Resp = { ok: true; custo?: number } | { ok: false; erro: string };
 
@@ -62,4 +63,63 @@ export async function removerProjeto3d(orcId: string, ambId: string): Promise<Re
   if (error) return { ok: false, erro: error.message };
   revalidatePath(`/comercial/${orcId}`);
   return { ok: true };
+}
+
+const EH_IMAGEM = /^image\/(jpeg|png|webp)$/;
+const LIMITE_ENVIO = 4_200_000; // a Vercel recusa corpo acima de ~4,5 MB
+
+async function emBase64(arquivos: File[]) {
+  return Promise.all(arquivos.map(async (a) => ({ base64: Buffer.from(await a.arrayBuffer()).toString("base64"), mime: a.type })));
+}
+async function ambienteEditavel(orcId: string, ambId: string): Promise<{ nome: string } | { erro: string }> {
+  const ctx = await contexto();
+  const bloqueio = await editavel(ctx, orcId);
+  if (bloqueio) return { erro: bloqueio };
+  const { data: amb } = await ctx.supabase.from("ambientes").select("id, nome").eq("id", ambId).eq("orcamento_id", orcId).eq("versao", 1).maybeSingle();
+  return amb ? { nome: amb.nome } : { erro: "Ambiente não encontrado neste orçamento." };
+}
+
+// A IA olha as páginas do projeto e devolve os módulos do ambiente. Nada é gravado aqui: a cena volta para a tela,
+// a pessoa confere as medidas e só então salva (aí sim o custo do ambiente muda).
+// "paginas" descreve como as imagens enviadas se dividem: [{ numero, imagens: quantas, texto }].
+export async function montarCenaIA(orcId: string, ambId: string, fd: FormData): Promise<{ ok: true; cena: Cena; observacoes: string } | { ok: false; erro: string }> {
+  const amb = await ambienteEditavel(orcId, ambId);
+  if ("erro" in amb) return { ok: false, erro: amb.erro };
+
+  const arquivos = fd.getAll("imagem").filter((x): x is File => x instanceof Blob && x.size > 0).slice(0, 15);
+  if (!arquivos.length) return { ok: false, erro: "Escolha a página do projeto." };
+  if (arquivos.some((a) => !EH_IMAGEM.test(a.type)) || arquivos.reduce((s, a) => s + a.size, 0) > LIMITE_ENVIO) {
+    return { ok: false, erro: "As páginas ficaram grandes demais para enviar. Escolha uma página só ou uma imagem menor." };
+  }
+  let divisao: { numero: number; imagens: number; texto: string }[] = [];
+  try {
+    const bruto = JSON.parse(String(fd.get("paginas") ?? "[]"));
+    if (Array.isArray(bruto)) divisao = bruto.slice(0, 3).map((b) => ({ numero: Math.max(1, Math.round(Number(b?.numero) || 1)), imagens: Math.max(0, Math.round(Number(b?.imagens) || 0)), texto: String(b?.texto ?? "") }));
+  } catch { /* sem divisão: trata tudo como uma página */ }
+  if (divisao.reduce((s, d) => s + d.imagens, 0) !== arquivos.length) divisao = [{ numero: 1, imagens: arquivos.length, texto: "" }];
+  try {
+    const imagens = await emBase64(arquivos);
+    let de = 0;
+    const paginas = divisao.map((d) => ({ numero: d.numero, texto: d.texto, imagens: imagens.slice(de, (de += d.imagens)) }));
+    const r = await montarCenaComIA({ ambiente: amb.nome, paginas });
+    if (!r.cena.modulos.length) return { ok: false, erro: `A IA não encontrou o móvel de ${amb.nome} nesse material.${r.observacoes ? " " + r.observacoes : ""}` };
+    return { ok: true, ...r };
+  } catch (e) {
+    return { ok: false, erro: (e as Error).message };
+  }
+}
+
+// Quando o nome do ambiente não aparece no texto do arquivo, a IA olha as miniaturas e aponta as páginas dele.
+export async function localizarPaginasIA(orcId: string, ambId: string, fd: FormData): Promise<{ ok: true; paginas: number[] } | { ok: false; erro: string }> {
+  const amb = await ambienteEditavel(orcId, ambId);
+  if ("erro" in amb) return { ok: false, erro: amb.erro };
+  const arquivos = fd.getAll("miniatura").filter((x): x is File => x instanceof Blob && x.size > 0).slice(0, 60);
+  if (!arquivos.length || arquivos.some((a) => !EH_IMAGEM.test(a.type)) || arquivos.reduce((s, a) => s + a.size, 0) > LIMITE_ENVIO) return { ok: false, erro: "Não consegui enviar as páginas para a IA." };
+  let textos: string[] = [];
+  try { const t = JSON.parse(String(fd.get("textos") ?? "[]")); if (Array.isArray(t)) textos = t.map((x) => String(x ?? "")); } catch { /* sem texto */ }
+  try {
+    return { ok: true, paginas: await localizarPaginasComIA({ ambiente: amb.nome, miniaturas: await emBase64(arquivos), textos }) };
+  } catch (e) {
+    return { ok: false, erro: (e as Error).message };
+  }
 }

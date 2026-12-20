@@ -1,6 +1,6 @@
 // Projeto 3D paramétrico de um ambiente: tipos, validação e cálculo das peças/custo a partir da geometria.
 // Função pura, usada no navegador (prévia ao vivo) e no servidor (ao salvar, que é a fonte da verdade).
-import { caixasDe, alturaGaveta, alturaPorta, vaoPrateleiras, dobradicasPorPorta, ESPESSURA, type Papel } from "./cena3d.ts";
+import { caixasDe, alturaGaveta, alturaPorta, vaoPrateleiras, dobradicasPorPorta, corValida, ESPESSURA, type Papel } from "./cena3d.ts";
 
 export type Modulo = {
   id: string;
@@ -13,26 +13,66 @@ export type Modulo = {
   prateleiras: number;
   gavetas: number;
   portas: number;
+  forma?: "peca";        // peça solta: uma chapa só (painel, tampo, cabeceira, pé de mesa, ripa). Sem isso é caixa de armário
+  z_mm?: number;         // afastamento da parede do fundo (0 = encostado)
   material_id?: string | null; // vazio = usa o material padrão do projeto
+  cor?: string | null;         // vazio = usa a cor padrão do projeto (só visual: o preço vem do material)
 };
-export type Padroes = { material_id: string | null; puxador_id: string | null; dobradica_id: string | null; corredica_id: string | null };
+export type Padroes = {
+  material_id: string | null; puxador_id: string | null; dobradica_id: string | null; corredica_id: string | null;
+  cor: string | null;          // vazio = cor do cadastro do material
+  cor_puxador: string | null;  // vazio = cor do cadastro do puxador
+};
 export type Cena = { padroes: Padroes; modulos: Modulo[] };
 export type ProdutoRef = { id: string; nome: string; custo_unitario: number; cor?: string | null };
 
 export const LIMITES = {
-  largura_mm: [150, 3600], altura_mm: [150, 2800], profundidade_mm: [150, 900],
-  x_mm: [0, 12000], elevacao_mm: [0, 2600],
+  largura_mm: [150, 3600], altura_mm: [150, 3000], profundidade_mm: [150, 900],
+  x_mm: [0, 12000], elevacao_mm: [0, 2600], z_mm: [0, 6000],
+  peca_mm: [6, 3600], peca_altura_mm: [6, 3000], // peça solta pode ser fina em qualquer direção (um tampo tem 18 mm de altura)
   prateleiras: [0, 12], gavetas: [0, 8], portas: [0, 6],
 } as const;
 export const MAX_MODULOS = 40;
 // onde a tela do 3D deixa a foto do canvas para o Render Pro pegar
 export const CHAVE_RENDER_3D = "ppt_render_3d";
 
-export const PADROES_VAZIOS: Padroes = { material_id: null, puxador_id: null, dobradica_id: null, corredica_id: null };
+export const PADROES_VAZIOS: Padroes = { material_id: null, puxador_id: null, dobradica_id: null, corredica_id: null, cor: null, cor_puxador: null };
 
-export function novoModulo(id: string, existentes: Modulo[]): Modulo {
-  const x = Math.min(LIMITES.x_mm[1], existentes.reduce((m, o) => Math.max(m, o.x_mm + o.largura_mm), 0));
-  return { id, nome: `Módulo ${existentes.length + 1}`, x_mm: x, elevacao_mm: 0, largura_mm: 800, altura_mm: 2200, profundidade_mm: 550, prateleiras: 3, gavetas: 2, portas: 2, material_id: null };
+// Modelos de partida: o mesmo módulo paramétrico (caixa com portas, gavetas e prateleiras), já nas medidas usuais de cada móvel
+export type TipoModulo = "balcao" | "aereo" | "torre" | "guarda_roupa" | "gaveteiro" | "nicho" | "painel";
+type Modelo = { nome: string; dica: string } & Pick<Modulo, "largura_mm" | "altura_mm" | "profundidade_mm" | "elevacao_mm" | "portas" | "gavetas" | "prateleiras" | "forma">;
+export const MODELOS: Record<TipoModulo, Modelo> = {
+  balcao: { nome: "Balcão", dica: "base de cozinha, banheiro ou lavanderia", largura_mm: 800, altura_mm: 870, profundidade_mm: 560, elevacao_mm: 0, portas: 2, gavetas: 0, prateleiras: 1 },
+  aereo: { nome: "Aéreo", dica: "armário suspenso na parede", largura_mm: 800, altura_mm: 700, profundidade_mm: 350, elevacao_mm: 1500, portas: 2, gavetas: 0, prateleiras: 1 },
+  torre: { nome: "Torre", dica: "paneleiro ou torre de forno", largura_mm: 600, altura_mm: 2200, profundidade_mm: 580, elevacao_mm: 0, portas: 1, gavetas: 0, prateleiras: 4 },
+  guarda_roupa: { nome: "Guarda-roupa", dica: "armário alto de quarto ou closet", largura_mm: 900, altura_mm: 2400, profundidade_mm: 600, elevacao_mm: 0, portas: 2, gavetas: 2, prateleiras: 3 },
+  gaveteiro: { nome: "Gaveteiro", dica: "só gavetas", largura_mm: 600, altura_mm: 870, profundidade_mm: 560, elevacao_mm: 0, portas: 0, gavetas: 4, prateleiras: 0 },
+  nicho: { nome: "Nicho", dica: "estante aberta, sem portas", largura_mm: 800, altura_mm: 1800, profundidade_mm: 350, elevacao_mm: 0, portas: 0, gavetas: 0, prateleiras: 4 },
+  painel: { nome: "Painel", dica: "peça solta: painel, cabeceira, tampo, prateleira, pé de mesa", largura_mm: 1200, altura_mm: 1200, profundidade_mm: 18, elevacao_mm: 0, portas: 0, gavetas: 0, prateleiras: 0, forma: "peca" },
+};
+export const TIPOS_MODULO = Object.keys(MODELOS) as TipoModulo[];
+
+// Palpite do modelo pelo nome do ambiente ("Cozinha - Bancada" → balcão). Primeiro o móvel citado, depois o cômodo.
+export function sugerirTipo(nomeAmbiente: string): TipoModulo | null {
+  const n = nomeAmbiente.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  if (/painel|ripad|cabeceira/.test(n)) return "painel";
+  if (/gaveteir|comoda/.test(n)) return "gaveteiro";
+  if (/aereo/.test(n)) return "aereo";
+  if (/torre|paneleir|despens/.test(n)) return "torre";
+  if (/nicho|estante|livreir/.test(n)) return "nicho";
+  if (/guarda.?roupa|roupeiro|closet/.test(n)) return "guarda_roupa";
+  if (/cozinha|gourmet|lavanderia|servico|bancada|balcao|ilha|banheiro|\bwc\b|lavabo|churrasq|buffet|aparador|\brack\b|\bbar\b/.test(n)) return "balcao";
+  if (/dormitorio|quarto|suite|armario/.test(n)) return "guarda_roupa";
+  if (/escritorio|office|sala|brinquedoteca/.test(n)) return "nicho";
+  return null;
+}
+
+export function novoModulo(id: string, existentes: Modulo[], tipo: TipoModulo): Modulo {
+  const { nome, dica: _dica, ...medidas } = MODELOS[tipo];
+  // entra ao lado do último da mesma fileira: os suspensos (aéreos) se alinham sobre os de chão, a partir do começo da parede
+  const suspenso = medidas.elevacao_mm > 0;
+  const x = Math.min(LIMITES.x_mm[1], existentes.filter((o) => o.elevacao_mm > 0 === suspenso).reduce((m, o) => Math.max(m, o.x_mm + o.largura_mm), 0));
+  return { id, nome: `${nome} ${existentes.length + 1}`, x_mm: x, ...medidas, material_id: null, cor: null };
 }
 
 const numero = (v: unknown, [min, max]: readonly [number, number], inteiro = false): number => {
@@ -54,17 +94,27 @@ export function normalizarCena(entrada: unknown): Cena {
     let id = typeof m.id === "string" && m.id.trim() ? m.id.trim().slice(0, 40) : `m${i + 1}`;
     while (usados.has(id)) id += "_";
     usados.add(id);
-    return {
+    const peca = m.forma === "peca";
+    const comum = {
       id,
       nome: (typeof m.nome === "string" && m.nome.trim() ? m.nome.trim() : `Módulo ${i + 1}`).slice(0, 60),
       x_mm: numero(m.x_mm, LIMITES.x_mm), elevacao_mm: numero(m.elevacao_mm, LIMITES.elevacao_mm),
+      ...(numero(m.z_mm, LIMITES.z_mm) > 0 ? { z_mm: numero(m.z_mm, LIMITES.z_mm) } : {}),
+      material_id: idOuNulo(m.material_id), cor: corValida(m.cor),
+    };
+    if (peca) return {
+      ...comum, forma: "peca" as const,
+      largura_mm: numero(m.largura_mm, LIMITES.peca_mm), altura_mm: numero(m.altura_mm, LIMITES.peca_altura_mm), profundidade_mm: numero(m.profundidade_mm, LIMITES.peca_mm),
+      prateleiras: 0, gavetas: 0, portas: 0,
+    };
+    return {
+      ...comum,
       largura_mm: numero(m.largura_mm, LIMITES.largura_mm), altura_mm: numero(m.altura_mm, LIMITES.altura_mm), profundidade_mm: numero(m.profundidade_mm, LIMITES.profundidade_mm),
       prateleiras: numero(m.prateleiras, LIMITES.prateleiras, true), gavetas: numero(m.gavetas, LIMITES.gavetas, true), portas: numero(m.portas, LIMITES.portas, true),
-      material_id: idOuNulo(m.material_id),
     };
   });
   return {
-    padroes: { material_id: idOuNulo(p.material_id), puxador_id: idOuNulo(p.puxador_id), dobradica_id: idOuNulo(p.dobradica_id), corredica_id: idOuNulo(p.corredica_id) },
+    padroes: { material_id: idOuNulo(p.material_id), puxador_id: idOuNulo(p.puxador_id), dobradica_id: idOuNulo(p.dobradica_id), corredica_id: idOuNulo(p.corredica_id), cor: corValida(p.cor), cor_puxador: corValida(p.cor_puxador) },
     modulos,
   };
 }
@@ -104,6 +154,7 @@ export type PecaCalculada = {
 const NOME_PAPEL: Partial<Record<Papel, string>> = {
   lateral: "Lateral", base_tampo: "Base/tampo", fundo: "Fundo", prateleira: "Prateleira", porta: "Porta",
   frente_gaveta: "Frente de gaveta", lado_gaveta: "Lado de gaveta", traseira_gaveta: "Traseira de gaveta", fundo_gaveta: "Fundo de gaveta",
+  peca: "Peça",
 };
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const r3 = (v: number) => Math.round(v * 1000) / 1000;

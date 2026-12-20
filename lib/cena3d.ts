@@ -10,7 +10,7 @@ const FOLGA = 2;
 
 export type Papel =
   | "lateral" | "base_tampo" | "fundo" | "prateleira" | "porta" | "frente_gaveta"
-  | "lado_gaveta" | "traseira_gaveta" | "fundo_gaveta" | "puxador";
+  | "lado_gaveta" | "traseira_gaveta" | "fundo_gaveta" | "puxador" | "peca";
 
 // centro (x, y, z) e tamanho (lx, ly, lz) de cada caixa
 export type Caixa = { papel: Papel; x: number; y: number; z: number; lx: number; ly: number; lz: number };
@@ -39,6 +39,8 @@ export function dobradicasPorPorta(alturaMm: number): number {
 
 export function caixasDe(m: Modulo, comPuxador = false): Caixa[] {
   const L = m.largura_mm, A = m.altura_mm, P = m.profundidade_mm, e = ESPESSURA;
+  // peça solta (painel, tampo, pé, ripa): uma chapa só, do tamanho informado
+  if (m.forma === "peca") return [{ papel: "peca", x: L / 2, y: A / 2, z: P / 2, lx: L, ly: A, lz: P }];
   const li = L - 2 * e;
   const cx = L / 2;
   const s: Caixa[] = [
@@ -88,8 +90,25 @@ const CORES: Record<string, string> = {
   branco: "#F2F1EC", preto: "#2A2A2C", cinza: "#9A9C9E", grafite: "#4A4D52", amadeirado: "#B08A5B", "off-white": "#E9E4D8",
   areia: "#D8C7A8", fendi: "#B8A690", verde: "#6E8B6A", azul: "#5B7896", inox: "#B9BCC0", dourado: "#C9A24B",
   champanhe: "#D9C8A0", bronze: "#8A6A44", transparente: "#DDE7EA",
+  carvalho: "#C9A77A", "freijó": "#A97B4F", nogueira: "#6B4A33",
 };
-// Cor do cadastro de produtos → cor do desenho. Sem cor cadastrada usa um tom neutro de MDF.
+// Cores oferecidas no editor 3D (a chave é o que fica salvo na cena)
+export const PALETA_MOVEL: [string, string][] = [
+  ["branco", "Branco"], ["off-white", "Off-white"], ["areia", "Areia"], ["fendi", "Fendi"], ["cinza", "Cinza"], ["grafite", "Grafite"], ["preto", "Preto"],
+  ["carvalho", "Carvalho"], ["freijó", "Freijó"], ["nogueira", "Nogueira"], ["verde", "Verde"], ["azul", "Azul"],
+];
+export const PALETA_PUXADOR: [string, string][] = [
+  ["preto", "Preto"], ["grafite", "Grafite"], ["inox", "Inox"], ["branco", "Branco"], ["dourado", "Dourado"], ["champanhe", "Champanhe"], ["bronze", "Bronze"],
+];
+const HEX = /^#[0-9a-f]{6}$/i;
+// Aceita uma cor da paleta (pelo nome) ou uma cor livre em hexadecimal; qualquer outra coisa vira "sem cor escolhida"
+export function corValida(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const c = v.trim().toLowerCase();
+  return HEX.test(c) || c in CORES ? c : null;
+}
+// Nome de cor (do cadastro de produtos ou da paleta) ou hexadecimal → cor do desenho. Sem cor usa um tom neutro de MDF.
 export function corHex(cor: string | null | undefined, padrao = "#D9D2C3"): string {
-  return CORES[(cor ?? "").trim().toLowerCase()] ?? padrao;
+  const c = (cor ?? "").trim().toLowerCase();
+  return HEX.test(c) ? c : CORES[c] ?? padrao;
 }

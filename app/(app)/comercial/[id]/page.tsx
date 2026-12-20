@@ -41,6 +41,7 @@ export default async function Orcamento({ params }: { params: Promise<{ id: stri
       </div>
       <Editor
         orcamentoId={id}
+        empresaId={ctx.empresa.id}
         fechado={o.status === "fechado"}
         gestor={["dono", "gerente"].includes(ctx.papel)}
         enderecoPadrao={(o as any).cliente?.endereco ?? ""}

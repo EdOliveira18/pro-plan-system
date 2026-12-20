@@ -10,7 +10,10 @@ export async function gravarAmbientesImportados(
   origem: "promob" | "ia", contratoId?: string,
 ) {
   const caminho = `${ctx.empresa.id}/orcamentos/${orcId}/${origem}/v${versao}-${Date.now()}-${arquivo.name.replace(/[^\w.\-]/g, "_")}`;
-  const up = await ctx.supabase.storage.from("arquivos").upload(caminho, arquivo, { contentType: arquivo.type || "application/octet-stream" });
+  // arquivo grande chega vazio (só o nome): quem guarda o original nesse caso é o navegador, direto no storage
+  const up = arquivo.size > 0
+    ? await ctx.supabase.storage.from("arquivos").upload(caminho, arquivo, { contentType: arquivo.type || "application/octet-stream" })
+    : { error: new Error("vazio") };
   if (!up.error) {
     await ctx.supabase.from("arquivos").insert({
       empresa_id: ctx.empresa.id, orcamento_id: orcId, contrato_id: contratoId ?? null, tipo: origem === "promob" ? "promob" : "planta",

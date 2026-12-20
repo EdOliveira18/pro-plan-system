@@ -6,7 +6,7 @@ import { Vector3, type PerspectiveCamera } from "three";
 import type { Caixa, Papel } from "@/lib/cena3d";
 
 const MM = 0.001;
-export type ModuloVista = { id: string; x: number; y: number; largura: number; altura: number; cor: string; caixas: Caixa[] };
+export type ModuloVista = { id: string; x: number; y: number; z: number; largura: number; altura: number; cor: string; caixas: Caixa[] };
 export type Capturar = () => Promise<Blob | null>;
 
 const INTERNO: Papel[] = ["fundo", "lado_gaveta", "traseira_gaveta", "fundo_gaveta"];
@@ -52,11 +52,12 @@ export default function Vista3D(p: {
   const topo = vazio ? 2.2 : Math.max(...p.modulos.map((m) => (m.y + m.altura) * MM));
   const cx = (x0 + x1) / 2, larguraTotal = x1 - x0;
   return (
-    <Canvas camera={{ position: [1.8, 1.1, 4], fov: 40, near: 0.05, far: 200 }} gl={{ preserveDrawingBuffer: true, antialias: true }} dpr={[1, 2]}>
+    <Canvas camera={{ position: [1.8, 1.1, 4], fov: 40, near: 0.05, far: 200 }} flat gl={{ preserveDrawingBuffer: true, antialias: true }} dpr={[1, 2]}>
       <color attach="background" args={["#F4F2ED"]} />
-      <ambientLight intensity={0.85} />
-      <directionalLight position={[cx + 3, 5, 5]} intensity={1.3} />
-      <directionalLight position={[cx - 4, 3, 2]} intensity={0.35} />
+      {/* sem tone mapping ("flat") e com esta luz, a frente do móvel sai praticamente na cor escolhida na paleta */}
+      <ambientLight intensity={1.5} />
+      <directionalLight position={[cx + 3, 5, 5]} intensity={2.2} />
+      <directionalLight position={[cx - 4, 3, 2]} intensity={0.5} />
       {/* parede de fundo e piso, só pra dar referência de escala */}
       <mesh position={[cx, 3, -0.005]}><planeGeometry args={[larguraTotal + 40, 6]} /><meshStandardMaterial color="#ECE8E0" /></mesh>
       <mesh position={[cx, 0, 15]} rotation={[-Math.PI / 2, 0, 0]}><planeGeometry args={[larguraTotal + 40, 30]} /><meshStandardMaterial color="#CFC8BB" /></mesh>
@@ -64,7 +65,7 @@ export default function Vista3D(p: {
       {p.modulos.map((m) => {
         const sel = m.id === p.selecionado;
         return (
-          <group key={m.id} position={[m.x * MM, m.y * MM, 0]} onClick={(e) => { e.stopPropagation(); p.onSelecionar(m.id); }}>
+          <group key={m.id} position={[m.x * MM, m.y * MM, m.z * MM]} onClick={(e) => { e.stopPropagation(); p.onSelecionar(m.id); }}>
             {m.caixas.map((c, i) => (
               <mesh key={i} position={[c.x * MM, c.y * MM, c.z * MM]}>
                 <boxGeometry args={[c.lx * MM, c.ly * MM, c.lz * MM]} />
